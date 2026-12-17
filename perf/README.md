@@ -13,8 +13,27 @@ perf/
   prometheus/           scrape configuration
   grafana/              provisioned data source and dashboard
   baselines/            recorded results, JSON and Markdown
+  reports/              what the results mean: one report per baseline
   loadtest/             the load generator (the `axon-postgres-proxy-loadtest` crate)
 ```
+
+## Latest results
+
+[Axon Postgres Proxy on PostgreSQL](reports/2026-12-17-baseline-postgres.md), 17 December
+2026: the `baseline` profile, 3 runs on one AWS `c6id.4xlarge`, with 2 CPUs and 2 GB for the
+proxy and the same for PostgreSQL. No errors; the runs agree within 8.1%.
+
+| | Median | p99 |
+| --- | ---: | ---: |
+| Appends/s, 1 writer | 715 | 1.53 ms |
+| Appends/s, 64 writers | 27,782 | 3.44 ms |
+| Events/s, batches of 100 | 101,947 | 21.98 ms per batch |
+| Event-sourcing cycles/s, 200-event history | 613 | 44.29 ms |
+| Catch-up events/s, 4 subscribers | 435,200 | 13.28 ms per 1,000 |
+| Live delivery at 2,000 events/s | — | 0.88 ms |
+
+One batch of 100 events took 1.1–2.4 s in every run, while p99 stayed at 22 ms. The report
+gives the setup, every scenario, and what could skew the figures.
 
 ## Running a baseline
 
