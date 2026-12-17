@@ -1,0 +1,80 @@
+# A three-node Axon Postgres Proxy cluster on one PostgreSQL.
+#
+#   docker build -f docker/Dockerfile --target server -t axon-postgres-proxy:server .
+#   docker compose -f docker/cluster/compose.yaml up
+#
+# The web UI runs as its own service on http://localhost:8080 (build it with --target ui
+# -t axon-postgres-proxy:ui); each node also serves it on its HTTP port.
+#
+# Every node serves every context. Clients may connect to any node, or to all of them
+# through a load balancer; a stream on one node follows events appended on another.
+#
+# One node at a time leads a context and makes its writes; the others send theirs on to
+# it. They reach it under its service name (AXON_POSTGRES_PROXY_INTERNAL_HOST_NAME), while clients on
+# the host reach every node as localhost. The nodes spread the leaders among themselves;
+# http://localhost:8080/#/contexts shows who leads what.
+#
+# The nodes also spread the clients of an application among themselves: a client that asks
+# one node where to connect may be sent to another. It is sent to that node's host name and
+# gRPC port, so every node listens on the port it is published at.
+
+x-node: &node
+  image: axon-postgres-proxy:server
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:18.6
+    environment:
+      POSTGRES_USER: axon_postgres_proxy
+      POSTGRES_PASSWORD: axon_postgres_proxy
+      POSTGRES_DB: axon_postgres_proxy
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "axon_postgres_proxy", "--dbname", "axon_postgres_proxy"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+      - axon-postgres-proxy-data:/var/lib/postgresql
+
+  node-1:
+    <<: *node
+    environment: &environment
+      AXON_POSTGRES_PROXY_DATABASE_URL: postgres://axon_postgres_proxy:axon_postgres_proxy@postgres:5432/axon_postgres_proxy
+      AXON_POSTGRES_PROXY_NODE_NAME: node-1
+      AXON_POSTGRES_PROXY_HOST_NAME: localhost
+      AXON_POSTGRES_PROXY_INTERNAL_HOST_NAME: node-1
+    ports: ["9024:9024", "8124:8124"]
+
+  node-2:
+    <<: *node
+    environment:
+      <<: *environment
+      AXON_POSTGRES_PROXY_NODE_NAME: node-2
+      AXON_POSTGRES_PROXY_INTERNAL_HOST_NAME: node-2
+      AXON_POSTGRES_PROXY_HTTP_PORT: "9025"
+      AXON_POSTGRES_PROXY_GRPC_PORT: "8125"
+    ports: ["9025:9025", "8125:8125"]
+
+  node-3:
+    <<: *node
+    environment:
+      <<: *environment
+      AXON_POSTGRES_PROXY_NODE_NAME: node-3
+      AXON_POSTGRES_PROXY_INTERNAL_HOST_NAME: node-3
+      AXON_POSTGRES_PROXY_HTTP_PORT: "9026"
+      AXON_POSTGRES_PROXY_GRPC_PORT: "8126"
+    ports: ["9026:9026", "8126:8126"]
+
+  ui:
+    image: axon-postgres-proxy:ui
+    depends_on: [node-1, node-2, node-3]
+    environment:
+      # Every node serves the API; the UI turns to the next when one cannot be reached.
+      AXON_POSTGRES_PROXY_UI_UPSTREAM: http://node-1:9024,http://node-2:9025,http://node-3:9026
+    ports: ["8080:8080"]
+
+volumes:
+  axon-postgres-proxy-data:

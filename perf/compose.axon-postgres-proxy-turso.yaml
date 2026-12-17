@@ -1,0 +1,33 @@
+# Target: Axon Postgres Proxy as a development server, one node, its data in a Turso database in a file.
+#
+#   docker build -f docker/Dockerfile --target server -t axon-postgres-proxy:server .
+#   docker compose -f perf/compose.yaml -f perf/compose.axon-postgres-proxy-turso.yaml up -d
+#
+# Use with perf/targets/axon-postgres-proxy-turso.toml.
+#
+# A development server is one process with its database inside it, so it gets alone what
+# the axonserver target gets alone: four cores and 4 GB. The database file is on the Docker
+# volume turso-data, which perf/run.sh removes with the target, so every scenario starts
+# with an empty database.
+#
+# The Turso engine is for development, not production: it serves one node and runs one
+# statement at a time on one connection. This target measures what a development server
+# does, not what Axon Postgres Proxy does in a deployment.
+
+services:
+  target:
+    image: ${PERF_AXON_POSTGRES_PROXY_IMAGE:-axon-postgres-proxy:server}
+    command: ["start-dev", "--db-file", "/data/axon-postgres-proxy.db"]
+    environment:
+      AXON_POSTGRES_PROXY_NODE_NAME: axon-postgres-proxy
+      # flushed or deferred; see perf/README.md.
+      AXON_POSTGRES_PROXY_APPEND_DURABILITY: ${PERF_AXON_POSTGRES_PROXY_DURABILITY:-flushed}
+    volumes:
+      - turso-data:/data
+    ports: ["9024:9024", "8124:8124"]
+    cpuset: ${PERF_TARGET_CPUSET:-0-3}
+    cpus: ${PERF_TARGET_CPUS:-4}
+    mem_limit: ${PERF_TARGET_MEMORY:-4g}
+
+volumes:
+  turso-data:

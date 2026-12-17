@@ -1,0 +1,11 @@
+# Axon Postgres Proxy as a development server: one node, its data in a Turso database in a file.
+#
+#   docker compose -f perf/compose.yaml -f perf/compose.axon-postgres-proxy-turso.yaml up -d
+name = "axon-postgres-proxy-turso"
+description = "axon-postgres-proxy:server start-dev, single node, Turso database in a file on a Docker volume, default settings"
+grpc = ["http://localhost:8124"]
+http = "http://localhost:9024"
+health = "/health"
+version = { path = "/health", pointer = "/version" }
+node = "axon-postgres-proxy"
+initialize = true

@@ -1,0 +1,582 @@
+//! The Axon Postgres Proxy server binary.
+//!
+//! Serves until it receives an interrupt or terminate signal.
+//!
+//! `axon-postgres-proxy` runs a node on PostgreSQL, alone or in a cluster with the other nodes on the
+//! same database. `axon-postgres-proxy start-dev [--db-file PATH]` runs a development server instead:
+//! one process with its data in Turso, in this process, in memory or in the file at `PATH`.
+//! A development server is never part of a cluster: it shares its database with no other
+//! process, and the settings below that concern other nodes, the replica, and the leader
+//! session do not apply to it.
+//!
+//! Configuration comes from the environment:
+//!
+//! | Variable | Meaning | Default |
+//! | --- | --- | --- |
+//! | `AXON_POSTGRES_PROXY_DATABASE_URL` | PostgreSQL connection URL | required, except by `start-dev` |
+//! | `AXON_POSTGRES_PROXY_APPEND_DURABILITY` | When an append of events is confirmed: `flushed`, once its commit is on disk; or `deferred`, once its commit is in the database's write-ahead log, which the database writes to disk within a fraction of a second, as Axon Server does. With `deferred`, a crash of the database can lose the appends of that last fraction of a second, never part of one and never one without those before it. On a development server it holds for every write: a crash of the machine, not of the process, can lose the last ones | `flushed` |
+//! | `AXON_POSTGRES_PROXY_DATABASE_MAX_CONNECTIONS` | Most connections to the database (and to the replica) the node reads and writes through at once, besides a few of its own for appends. Few is faster: a statement that waits for a connection waits in the node, while one more running in the database shares its cores with the others and holds up the appends that every writer waits for. Raise it for a database with many cores | 12 |
+//! | `AXON_POSTGRES_PROXY_REPLICA_DATABASE_URL` | PostgreSQL connection URL of a replica of the database (a hot standby) that streams of events read from, so that they do not load the database that takes the writes. One server, not several behind one address; give each node a replica of its own to spread the reads | none: everything is read from the database |
+//! | `AXON_POSTGRES_PROXY_GRPC_PORT` | Port of the gRPC services | 8124 |
+//! | `AXON_POSTGRES_PROXY_HTTP_PORT` | Port of the HTTP endpoints: the web UI and its API, and health | 9024 |
+//! | `AXON_POSTGRES_PROXY_METRICS_PORT` | Port of the metrics endpoint, `/metrics`, in the Prometheus text format | 9124 |
+//! | `AXON_POSTGRES_PROXY_ACCESS_TOKEN` | Shared token client calls must carry; setting it turns access control by shared tokens on, which is meant for development and tests. An alternative to `AXON_POSTGRES_PROXY_AUTH_AUTHORIZER` | none |
+//! | `AXON_POSTGRES_PROXY_ADMIN_TOKEN` | Shared token management calls must carry | the access token |
+//! | `AXON_POSTGRES_PROXY_AUTH_AUTHORIZER` | `default` to authorize every call by the caller's roles, as Temporal's default authorizer does; with `AXON_POSTGRES_PROXY_AUTH_CLAIM_MAPPER=default` this turns access control by tokens of an OIDC identity provider on | empty: every call is allowed |
+//! | `AXON_POSTGRES_PROXY_AUTH_CLAIM_MAPPER` | `default` to read the caller's roles from the JSON Web Token it presents (bearer `Authorization` header, or the client protocol's token header) | empty: every caller is an administrator |
+//! | `AXON_POSTGRES_PROXY_JWT_KEY_SOURCE1`, `AXON_POSTGRES_PROXY_JWT_KEY_SOURCE2` | Where the identity provider publishes its signing keys: the URI (`https://`, `http://`, `file://`) of a JWKS document. Tokens signed with `RS256` or `ES256` by one of these keys are accepted | none; one is required by the claim mapper |
+//! | `AXON_POSTGRES_PROXY_JWT_KEY_REFRESH_MS` | How often the keys are read again; 0 for never | 60000 |
+//! | `AXON_POSTGRES_PROXY_JWT_PERMISSIONS_CLAIM` | Claim of the token that lists the caller's permissions, each `<context>:<role>` (`read`, `write`, `worker`, `admin`), or `axon-postgres-proxy-system:<role>` for the whole system | `permissions` |
+//! | `AXON_POSTGRES_PROXY_JWT_PERMISSIONS_REGEX` | Regular expression that reads a permission of another form, with the named groups `context` (or `namespace`) and `role` | none |
+//! | `AXON_POSTGRES_PROXY_JWT_AUDIENCE` | Audience a token must name in its `aud` claim | none: not checked |
+//! | `AXON_POSTGRES_PROXY_TLS_FRONTEND_CERT`, `AXON_POSTGRES_PROXY_TLS_FRONTEND_KEY` | PEM files of the certificate (with its chain) and the private key the node presents; setting them turns TLS on for the gRPC and HTTP listeners, and for the calls the node sends on to the other nodes, which must then speak TLS too. The metrics listener stays plain | none: no TLS |
+//! | `AXON_POSTGRES_PROXY_TLS_CLIENT1_CA_CERT`, `AXON_POSTGRES_PROXY_TLS_CLIENT2_CA_CERT` | PEM files of the certificate authorities whose certificates clients may present; two, so that one can replace the other | none |
+//! | `AXON_POSTGRES_PROXY_TLS_REQUIRE_CLIENT_AUTH` | Whether a gRPC client must present a certificate of one of the client authorities or of the nodes' authority (mutual TLS): `true` or `false`. Without it, a certificate is verified if a client presents one | `false` |
+//! | `AXON_POSTGRES_PROXY_TLS_HTTP_REQUIRE_CLIENT_AUTH` | Whether an HTTP client must present a certificate of one of the client authorities: `true` or `false`. Browsers then need one too | `false` |
+//! | `AXON_POSTGRES_PROXY_TLS_SERVER_CA_CERT` | PEM file of the certificate authority of the nodes' certificates: a node verifies the leader it sends a call on to against it, and accepts the certificates other nodes present with it | none: the public authorities |
+//! | `AXON_POSTGRES_PROXY_TLS_INTERNODE_CERT`, `AXON_POSTGRES_PROXY_TLS_INTERNODE_KEY` | PEM files of the certificate and key the node presents when it sends a call on to another node | the frontend certificate |
+//! | `AXON_POSTGRES_PROXY_TLS_INTERNODE_SERVER_NAME` | Name the other nodes' certificates must carry, if not the host they are reached at | the host |
+//! | `AXON_POSTGRES_PROXY_UI_AUTH_*` | How the web UI signs its users in with an OIDC identity provider, as for the standalone UI server (`axon-postgres-proxy-ui`): `AXON_POSTGRES_PROXY_UI_AUTH_PROVIDER_URL`, `AXON_POSTGRES_PROXY_UI_AUTH_CLIENT_ID`, `AXON_POSTGRES_PROXY_UI_AUTH_CLIENT_SECRET`, `AXON_POSTGRES_PROXY_UI_AUTH_CALLBACK_URL` (this node's `/auth/sso/callback`), `AXON_POSTGRES_PROXY_UI_AUTH_SCOPES`, `AXON_POSTGRES_PROXY_UI_AUTH_USE_ID_TOKEN_AS_BEARER`, `AXON_POSTGRES_PROXY_UI_AUTH_PROVIDER_CA_CERT` | none: users type a token where one is required |
+//! | `OTEL_EXPORTER_OTLP_ENDPOINT` | Collector to export metrics, traces, and logs to | none: no export |
+//! | `AXON_POSTGRES_PROXY_SHUTDOWN_DELAY_MS` | How long a node that is asked to stop reports that it does not serve (`/health`, the gRPC health service) before it stops taking calls; set it to the time the load balancer takes to notice | 0 |
+//! | `AXON_POSTGRES_PROXY_LOG_LEVEL` | Most detailed level logged: `trace`, `debug`, `info`, `warn`, `error`, `off` | `info` |
+//! | `AXON_POSTGRES_PROXY_NODE_NAME` | Name of this node, unique in a cluster | `axon-postgres-proxy` |
+//! | `AXON_POSTGRES_PROXY_HOST_NAME` | Host name clients are told to use | `localhost` |
+//! | `AXON_POSTGRES_PROXY_INTERNAL_HOST_NAME` | Host name the other nodes of a cluster reach this node at | the host name |
+//! | `AXON_POSTGRES_PROXY_INTERNAL_GRPC_PORT` | Port the other nodes of a cluster reach this node's gRPC services at | the gRPC port |
+//! | `AXON_POSTGRES_PROXY_INSTRUCTION_TIMEOUT_MS` | How long an event processor operation waits for the clients to answer | 10000 |
+//! | `AXON_POSTGRES_PROXY_ELECTION_INTERVAL_MS` | How often the node stands for the contexts it does not lead; a leader that dies is replaced within this time | 1000 |
+//! | `AXON_POSTGRES_PROXY_LEADER_WAIT_MS` | How long an append waits for its context to get a leader before it is refused | 3000 |
+//! | `AXON_POSTGRES_PROXY_LEADER_SESSION_TIMEOUT_MS` | How long the session holding the context locks may go unanswered; a node cut off from the database is replaced this much later | 5000 |
+//! | `AXON_POSTGRES_PROXY_LEADER_BALANCING` | Whether the node hands contexts over to nodes that lead fewer: `true` or `false` | `true` |
+//! | `AXON_POSTGRES_PROXY_LEADER_DATABASE_URL` | PostgreSQL connection URL of the session the node holds its context locks on; set it when `AXON_POSTGRES_PROXY_DATABASE_URL` goes through a connection pooler, and point it at PostgreSQL itself | `AXON_POSTGRES_PROXY_DATABASE_URL` |
+//! | `AXON_POSTGRES_PROXY_AUTO_BALANCING` | Whether the node sends clients to the node that holds fewest of their application, when they ask where to connect and by asking one to connect again when it holds too many: `true` or `false`. Clients are sent to `AXON_POSTGRES_PROXY_HOST_NAME` and the gRPC port of a node, so turn it off where clients reach the nodes at other addresses | `true` |
+//! | `AXON_POSTGRES_PROXY_BALANCING_RATE_MS` | How often the node asks one client of an application it holds too many of to connect again | 15000 |
+//! | `AXON_POSTGRES_PROXY_RECLAIM_BATCH_ROWS` | Most rows of a deleted context's events, tags, and snapshots the node removes in one transaction. A deleted context is gone at once; what it stored is removed afterwards, by every node, a batch at a time | 5000 |
+//! | `AXON_POSTGRES_PROXY_RECLAIM_PAUSE_MS` | Pause after each such transaction, which sets the pace at which the write-ahead log and a replica take a removal | 20 |
+//! | `AXON_POSTGRES_PROXY_RECLAIM_INTERVAL_MS` | How often the node looks for deleted contexts to reclaim, besides when it hears that one was deleted | 10000 |
+//! | `AXON_POSTGRES_PROXY_AUTO_BALANCE_DELAY_MS` | How long after its instances changed a processor with a load balancing strategy is rebalanced | 15000 |
+//!
+//! The other standard `OTEL_*` variables apply as well, such as `OTEL_EXPORTER_OTLP_PROTOCOL`
+//! (`grpc`, the default, or `http/protobuf`), `OTEL_SERVICE_NAME`, and
+//! `OTEL_RESOURCE_ATTRIBUTES`. Metrics are always available for scraping at `/metrics` on
+//! the metrics port, whether or not they are exported.
+
+use std::error::Error;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use axon_postgres_proxy_server::security::jwt::JwtSettings;
+use axon_postgres_proxy_server::security::tls::{ClientTls, KeyPairFiles, ServerTls};
+use axon_postgres_proxy_server::{
+    Access, ClientSettings, Config, Database, Durability, LeaderSettings, ProcessorSettings, ReclaimSettings, Tls,
+};
+use axon_postgres_proxy_telemetry::Identity;
+
+/// Port the gRPC services listen on unless configured otherwise. Clients default to it.
+const DEFAULT_GRPC_PORT: u16 = 8124;
+
+/// Port the HTTP endpoints listen on unless configured otherwise.
+const DEFAULT_HTTP_PORT: u16 = 9024;
+
+/// Port the metrics endpoint listens on unless configured otherwise.
+const DEFAULT_METRICS_PORT: u16 = 9124;
+
+fn port(variable: &str, default: u16) -> Result<u16, Box<dyn Error>> {
+    match std::env::var(variable) {
+        Ok(value) => Ok(value
+            .parse()
+            .map_err(|error| format!("{variable} is not a port: {error}"))?),
+        Err(_) => Ok(default),
+    }
+}
+
+/// Reads a setting from `variable`, or returns `default`.
+fn setting_or(variable: &str, default: &str) -> String {
+    std::env::var(variable).unwrap_or_else(|_| default.to_owned())
+}
+
+/// Reads a duration in milliseconds from `variable`, or returns `default`.
+fn milliseconds(variable: &str, default: Duration) -> Result<Duration, Box<dyn Error>> {
+    match std::env::var(variable) {
+        Ok(value) => {
+            Ok(Duration::from_millis(value.parse().map_err(|error| {
+                format!("{variable} is not a number of milliseconds: {error}")
+            })?))
+        }
+        Err(_) => Ok(default),
+    }
+}
+
+/// Reads when an append is confirmed from the environment.
+fn append_durability() -> Result<Durability, Box<dyn Error>> {
+    match std::env::var("AXON_POSTGRES_PROXY_APPEND_DURABILITY").as_deref() {
+        Err(_) | Ok("" | "flushed") => Ok(Durability::Flushed),
+        Ok("deferred") => Ok(Durability::Deferred),
+        Ok(other) => Err(format!("AXON_POSTGRES_PROXY_APPEND_DURABILITY is not flushed or deferred: {other}").into()),
+    }
+}
+
+/// Reads how event processors are administered from the environment.
+fn processors() -> Result<ProcessorSettings, Box<dyn Error>> {
+    let defaults = ProcessorSettings::default();
+    Ok(ProcessorSettings {
+        instruction_timeout: milliseconds(
+            "AXON_POSTGRES_PROXY_INSTRUCTION_TIMEOUT_MS",
+            defaults.instruction_timeout,
+        )?,
+        auto_balance_delay: milliseconds("AXON_POSTGRES_PROXY_AUTO_BALANCE_DELAY_MS", defaults.auto_balance_delay)?,
+    })
+}
+
+/// Reads how the node spreads clients over the nodes from the environment.
+fn clients() -> Result<ClientSettings, Box<dyn Error>> {
+    let defaults = ClientSettings::default();
+    Ok(ClientSettings {
+        auto_balancing: match std::env::var("AXON_POSTGRES_PROXY_AUTO_BALANCING") {
+            Ok(value) => value
+                .parse()
+                .map_err(|error| format!("AXON_POSTGRES_PROXY_AUTO_BALANCING is not true or false: {error}"))?,
+            Err(_) => defaults.auto_balancing,
+        },
+        balancing_rate: milliseconds("AXON_POSTGRES_PROXY_BALANCING_RATE_MS", defaults.balancing_rate)?,
+    })
+}
+
+/// Reads how the node removes what deleted contexts stored from the environment.
+fn reclaim() -> Result<ReclaimSettings, Box<dyn Error>> {
+    let defaults = ReclaimSettings::default();
+    Ok(ReclaimSettings {
+        batch_rows: match std::env::var("AXON_POSTGRES_PROXY_RECLAIM_BATCH_ROWS") {
+            Ok(value) => {
+                value.parse().ok().filter(|rows| *rows > 0).ok_or_else(|| {
+                    format!("AXON_POSTGRES_PROXY_RECLAIM_BATCH_ROWS is not a positive number: {value}")
+                })?
+            }
+            Err(_) => defaults.batch_rows,
+        },
+        pause: milliseconds("AXON_POSTGRES_PROXY_RECLAIM_PAUSE_MS", defaults.pause)?,
+        interval: milliseconds("AXON_POSTGRES_PROXY_RECLAIM_INTERVAL_MS", defaults.interval)?,
+    })
+}
+
+/// Reads how the node takes part in the leadership of contexts from the environment.
+fn leaders() -> Result<LeaderSettings, Box<dyn Error>> {
+    let defaults = LeaderSettings::default();
+    Ok(LeaderSettings {
+        election_interval: milliseconds("AXON_POSTGRES_PROXY_ELECTION_INTERVAL_MS", defaults.election_interval)?,
+        leader_wait: milliseconds("AXON_POSTGRES_PROXY_LEADER_WAIT_MS", defaults.leader_wait)?,
+        session_timeout: milliseconds(
+            "AXON_POSTGRES_PROXY_LEADER_SESSION_TIMEOUT_MS",
+            defaults.session_timeout,
+        )?,
+        balance: match std::env::var("AXON_POSTGRES_PROXY_LEADER_BALANCING") {
+            Ok(value) => value
+                .parse()
+                .map_err(|error| format!("AXON_POSTGRES_PROXY_LEADER_BALANCING is not true or false: {error}"))?,
+            Err(_) => defaults.balance,
+        },
+    })
+}
+
+/// Reads an optional setting from `variable`: `None` if it is not set or empty.
+fn optional(variable: &str) -> Option<String> {
+    std::env::var(variable).ok().filter(|value| !value.is_empty())
+}
+
+/// Reads how tokens of the identity provider are checked from the environment.
+fn jwt() -> Result<JwtSettings, Box<dyn Error>> {
+    let defaults = JwtSettings::default();
+    Ok(JwtSettings {
+        key_sources: [
+            "AXON_POSTGRES_PROXY_JWT_KEY_SOURCE1",
+            "AXON_POSTGRES_PROXY_JWT_KEY_SOURCE2",
+        ]
+        .into_iter()
+        .filter_map(optional)
+        .collect(),
+        refresh_interval: milliseconds("AXON_POSTGRES_PROXY_JWT_KEY_REFRESH_MS", defaults.refresh_interval)?,
+        permissions_claim: optional("AXON_POSTGRES_PROXY_JWT_PERMISSIONS_CLAIM").unwrap_or(defaults.permissions_claim),
+        permissions_regex: optional("AXON_POSTGRES_PROXY_JWT_PERMISSIONS_REGEX"),
+        audience: optional("AXON_POSTGRES_PROXY_JWT_AUDIENCE"),
+    })
+}
+
+/// Reads whether `variable` names the default implementation (`default`) or none (unset or
+/// empty), as Temporal's authorizer and claim mapper settings do.
+fn chosen(variable: &str) -> Result<bool, Box<dyn Error>> {
+    match optional(variable).map(|value| value.to_ascii_lowercase()).as_deref() {
+        None => Ok(false),
+        Some("default") => Ok(true),
+        Some(other) => Err(format!("{variable} is not empty or default: {other}").into()),
+    }
+}
+
+/// Reads who may call the server from the environment.
+///
+/// Access is by the identity provider's tokens when both the authorizer and the claim
+/// mapper are `default`; by shared tokens when an access token is set; and open otherwise.
+/// The two are alternatives.
+async fn access() -> Result<Access, Box<dyn Error>> {
+    let authorizer = chosen("AXON_POSTGRES_PROXY_AUTH_AUTHORIZER")?;
+    let claim_mapper = chosen("AXON_POSTGRES_PROXY_AUTH_CLAIM_MAPPER")?;
+    let application = optional("AXON_POSTGRES_PROXY_ACCESS_TOKEN");
+    if (authorizer || claim_mapper) && application.is_some() {
+        return Err(
+            "AXON_POSTGRES_PROXY_ACCESS_TOKEN and AXON_POSTGRES_PROXY_AUTH_AUTHORIZER or AXON_POSTGRES_PROXY_AUTH_CLAIM_MAPPER are alternatives: \
+                    set one or the other"
+                .into(),
+        );
+    }
+    match (authorizer, claim_mapper) {
+        (true, true) => return Ok(Access::oidc(&jwt()?).await?),
+        (true, false) => tracing::warn!(
+            name: "server.access.everyone",
+            "AXON_POSTGRES_PROXY_AUTH_AUTHORIZER is default without a claim mapper: every caller may do everything",
+        ),
+        (false, true) => tracing::warn!(
+            name: "server.access.unenforced",
+            "AXON_POSTGRES_PROXY_AUTH_CLAIM_MAPPER is default without an authorizer: no call is refused",
+        ),
+        (false, false) => {}
+    }
+    let Some(application) = application else {
+        return Ok(Access::open());
+    };
+    let admin = optional("AXON_POSTGRES_PROXY_ADMIN_TOKEN").unwrap_or_else(|| application.clone());
+    Ok(Access::restricted(application, admin))
+}
+
+/// Reads a flag from `variable`: `true` or `false`, or `default` if it is not set.
+fn flag(variable: &str, default: bool) -> Result<bool, Box<dyn Error>> {
+    match optional(variable) {
+        Some(value) => Ok(value
+            .parse()
+            .map_err(|error| format!("{variable} is not true or false: {error}"))?),
+        None => Ok(default),
+    }
+}
+
+/// Reads the files of a certificate and its key from `cert` and `key`, which are set
+/// together or not at all.
+fn key_pair(cert: &str, key: &str) -> Result<Option<KeyPairFiles>, Box<dyn Error>> {
+    match (optional(cert), optional(key)) {
+        (Some(certificate), Some(private)) => Ok(Some(KeyPairFiles {
+            cert: certificate.into(),
+            key: private.into(),
+        })),
+        (None, None) => Ok(None),
+        _ => Err(format!("{cert} and {key} are set together or not at all").into()),
+    }
+}
+
+/// The TLS settings that apply only once the node has a certificate.
+const TLS_SETTINGS: [&str; 8] = [
+    "AXON_POSTGRES_PROXY_TLS_CLIENT1_CA_CERT",
+    "AXON_POSTGRES_PROXY_TLS_CLIENT2_CA_CERT",
+    "AXON_POSTGRES_PROXY_TLS_REQUIRE_CLIENT_AUTH",
+    "AXON_POSTGRES_PROXY_TLS_HTTP_REQUIRE_CLIENT_AUTH",
+    "AXON_POSTGRES_PROXY_TLS_SERVER_CA_CERT",
+    "AXON_POSTGRES_PROXY_TLS_INTERNODE_CERT",
+    "AXON_POSTGRES_PROXY_TLS_INTERNODE_KEY",
+    "AXON_POSTGRES_PROXY_TLS_INTERNODE_SERVER_NAME",
+];
+
+/// Reads how the node speaks TLS from the environment.
+///
+/// With a certificate, the gRPC and HTTP listeners speak TLS, and so do the calls the node
+/// sends on to the other nodes, which then must too.
+fn tls() -> Result<Tls, Box<dyn Error>> {
+    let Some(certificate) = key_pair(
+        "AXON_POSTGRES_PROXY_TLS_FRONTEND_CERT",
+        "AXON_POSTGRES_PROXY_TLS_FRONTEND_KEY",
+    )?
+    else {
+        if let Some(variable) = TLS_SETTINGS.into_iter().find(|variable| optional(variable).is_some()) {
+            return Err(format!(
+                "{variable} needs AXON_POSTGRES_PROXY_TLS_FRONTEND_CERT and AXON_POSTGRES_PROXY_TLS_FRONTEND_KEY"
+            )
+            .into());
+        }
+        return Ok(Tls::default());
+    };
+    let clients: Vec<PathBuf> = [
+        "AXON_POSTGRES_PROXY_TLS_CLIENT1_CA_CERT",
+        "AXON_POSTGRES_PROXY_TLS_CLIENT2_CA_CERT",
+    ]
+    .into_iter()
+    .filter_map(optional)
+    .map(PathBuf::from)
+    .collect();
+    let nodes = optional("AXON_POSTGRES_PROXY_TLS_SERVER_CA_CERT").map(PathBuf::from);
+    // The other nodes present certificates of the nodes' authority when they send calls on.
+    let grpc = ServerTls {
+        identity: certificate.clone(),
+        client_cas: clients.iter().cloned().chain(nodes.clone()).collect(),
+        require_client_auth: flag("AXON_POSTGRES_PROXY_TLS_REQUIRE_CLIENT_AUTH", false)?,
+    };
+    // A browser that is asked for a certificate asks its user, so the HTTP listener asks
+    // only where it requires one.
+    let http_requires = flag("AXON_POSTGRES_PROXY_TLS_HTTP_REQUIRE_CLIENT_AUTH", false)?;
+    let http = ServerTls {
+        identity: certificate.clone(),
+        client_cas: if http_requires { clients } else { Vec::new() },
+        require_client_auth: http_requires,
+    };
+    let internode = ClientTls {
+        root_cas: nodes.into_iter().collect(),
+        identity: Some(
+            key_pair(
+                "AXON_POSTGRES_PROXY_TLS_INTERNODE_CERT",
+                "AXON_POSTGRES_PROXY_TLS_INTERNODE_KEY",
+            )?
+            .unwrap_or(certificate),
+        ),
+        server_name: optional("AXON_POSTGRES_PROXY_TLS_INTERNODE_SERVER_NAME"),
+    };
+    Ok(Tls {
+        grpc: Some(grpc),
+        http: Some(http),
+        internode: Some(internode),
+    })
+}
+
+/// Completes when the process is asked to stop.
+async fn stop_signal() {
+    let interrupt = tokio::signal::ctrl_c();
+    #[cfg(unix)]
+    {
+        let terminate = async {
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(mut signal) => {
+                    signal.recv().await;
+                }
+                Err(_) => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            _ = interrupt => {}
+            () = terminate => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ignored = interrupt.await;
+    }
+}
+
+/// How to use the binary, for `--help` and for arguments it does not understand.
+const USAGE: &str = "usage: axon-postgres-proxy                           a node on PostgreSQL (AXON_POSTGRES_PROXY_DATABASE_URL)\n       \
+                     axon-postgres-proxy start-dev [--db-file PATH]  a development server: one process, its data in \
+                     memory or in PATH";
+
+/// What the command line asks for.
+#[derive(Debug, PartialEq, Eq)]
+enum Mode {
+    /// A node on PostgreSQL.
+    Node,
+    /// A development server with its data in the file, or in memory.
+    Development(Option<PathBuf>),
+    /// The usage, and nothing else.
+    Help,
+}
+
+/// Reads what the command line asks for.
+fn mode(mut arguments: impl Iterator<Item = String>) -> Result<Mode, String> {
+    let Some(command) = arguments.next() else {
+        return Ok(Mode::Node);
+    };
+    match command.as_str() {
+        "-h" | "--help" | "help" => Ok(Mode::Help),
+        "start-dev" => {
+            let mut file = None;
+            while let Some(argument) = arguments.next() {
+                match argument.as_str() {
+                    "--db-file" => {
+                        let path = arguments.next().ok_or("--db-file needs a path")?;
+                        file = Some(PathBuf::from(path));
+                    }
+                    other => return Err(format!("start-dev does not take {other}")),
+                }
+            }
+            Ok(Mode::Development(file))
+        }
+        other => Err(format!("unknown command {other}")),
+    }
+}
+
+/// Builds the configuration of a node on PostgreSQL.
+fn node() -> Result<Config, Box<dyn Error>> {
+    let database_url = std::env::var("AXON_POSTGRES_PROXY_DATABASE_URL")
+        .map_err(|error| format!("AXON_POSTGRES_PROXY_DATABASE_URL is not usable: {error}"))?;
+    let host_name = setting_or("AXON_POSTGRES_PROXY_HOST_NAME", "localhost");
+    Ok(Config {
+        database: Database::Postgres {
+            url: database_url,
+            replica_url: std::env::var("AXON_POSTGRES_PROXY_REPLICA_DATABASE_URL")
+                .ok()
+                .filter(|url| !url.is_empty()),
+            session_url: std::env::var("AXON_POSTGRES_PROXY_LEADER_DATABASE_URL")
+                .ok()
+                .filter(|url| !url.is_empty()),
+            connections: match optional("AXON_POSTGRES_PROXY_DATABASE_MAX_CONNECTIONS") {
+                Some(value) => Some(
+                    value
+                        .parse()
+                        .ok()
+                        .filter(|connections| *connections > 0)
+                        .ok_or_else(|| {
+                            format!("AXON_POSTGRES_PROXY_DATABASE_MAX_CONNECTIONS is not a positive number: {value}")
+                        })?,
+                ),
+                None => None,
+            },
+        },
+        grpc_addr: SocketAddr::from((
+            Ipv4Addr::UNSPECIFIED,
+            port("AXON_POSTGRES_PROXY_GRPC_PORT", DEFAULT_GRPC_PORT)?,
+        )),
+        http_addr: SocketAddr::from((
+            Ipv4Addr::UNSPECIFIED,
+            port("AXON_POSTGRES_PROXY_HTTP_PORT", DEFAULT_HTTP_PORT)?,
+        )),
+        metrics_addr: SocketAddr::from((
+            Ipv4Addr::UNSPECIFIED,
+            port("AXON_POSTGRES_PROXY_METRICS_PORT", DEFAULT_METRICS_PORT)?,
+        )),
+        node_name: setting_or("AXON_POSTGRES_PROXY_NODE_NAME", "axon-postgres-proxy"),
+        internal_grpc_port: match std::env::var("AXON_POSTGRES_PROXY_INTERNAL_GRPC_PORT") {
+            Ok(_) => Some(port("AXON_POSTGRES_PROXY_INTERNAL_GRPC_PORT", DEFAULT_GRPC_PORT)?),
+            Err(_) => None,
+        },
+        internal_host_name: setting_or("AXON_POSTGRES_PROXY_INTERNAL_HOST_NAME", &host_name),
+        // Read once telemetry is up, so that reading the identity provider's keys is logged.
+        access: Access::open(),
+        tls: tls()?,
+        #[cfg(feature = "ui")]
+        sso: axon_postgres_proxy_server::SsoSettings::from_env()?,
+        processors: processors()?,
+        leaders: leaders()?,
+        clients: clients()?,
+        append_durability: append_durability()?,
+        reclaim: reclaim()?,
+        shutdown_delay: milliseconds("AXON_POSTGRES_PROXY_SHUTDOWN_DELAY_MS", Duration::ZERO)?,
+        host_name,
+    })
+}
+
+/// Builds the configuration of a development server with its data in `file`, or in memory.
+///
+/// It is a node of its own: it tells clients to stay where they are, keeps whatever it leads,
+/// and has no address for other nodes, because there are none.
+fn development(file: Option<PathBuf>) -> Result<Config, Box<dyn Error>> {
+    let host_name = setting_or("AXON_POSTGRES_PROXY_HOST_NAME", "localhost");
+    Ok(Config {
+        database: Database::Embedded { path: file },
+        grpc_addr: SocketAddr::from((
+            Ipv4Addr::UNSPECIFIED,
+            port("AXON_POSTGRES_PROXY_GRPC_PORT", DEFAULT_GRPC_PORT)?,
+        )),
+        http_addr: SocketAddr::from((
+            Ipv4Addr::UNSPECIFIED,
+            port("AXON_POSTGRES_PROXY_HTTP_PORT", DEFAULT_HTTP_PORT)?,
+        )),
+        metrics_addr: SocketAddr::from((
+            Ipv4Addr::UNSPECIFIED,
+            port("AXON_POSTGRES_PROXY_METRICS_PORT", DEFAULT_METRICS_PORT)?,
+        )),
+        node_name: setting_or("AXON_POSTGRES_PROXY_NODE_NAME", "axon-postgres-proxy"),
+        internal_grpc_port: None,
+        internal_host_name: host_name.clone(),
+        // Read once telemetry is up, so that reading the identity provider's keys is logged.
+        access: Access::open(),
+        tls: tls()?,
+        #[cfg(feature = "ui")]
+        sso: axon_postgres_proxy_server::SsoSettings::from_env()?,
+        processors: processors()?,
+        leaders: LeaderSettings {
+            balance: false,
+            ..LeaderSettings::default()
+        },
+        clients: ClientSettings {
+            auto_balancing: false,
+            ..ClientSettings::default()
+        },
+        append_durability: append_durability()?,
+        reclaim: reclaim()?,
+        shutdown_delay: milliseconds("AXON_POSTGRES_PROXY_SHUTDOWN_DELAY_MS", Duration::ZERO)?,
+        host_name,
+    })
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    axon_postgres_proxy_server::security::tls::install_default_provider();
+    let config = match mode(std::env::args().skip(1)).map_err(|error| format!("{error}\n{USAGE}"))? {
+        Mode::Help => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Mode::Node => node()?,
+        Mode::Development(file) => development(file)?,
+    };
+
+    let telemetry = axon_postgres_proxy_telemetry::init(&Identity {
+        service_name: "axon-postgres-proxy",
+        instance: config.node_name.clone(),
+        version: env!("CARGO_PKG_VERSION"),
+    })?;
+    if telemetry.exporting() {
+        tracing::info!(name: "server.telemetry.exporting", "exporting metrics, traces, and logs over OTLP");
+    }
+
+    if let Database::Embedded { path } = &config.database {
+        let kept = path.as_ref().map_or_else(
+            || "in memory; nothing is kept".to_owned(),
+            |path| format!("in {}", path.display()),
+        );
+        tracing::info!(
+            name: "server.development",
+            kept,
+            "development server: one process, its data {{kept}}; not for production, never part of a cluster",
+        );
+    }
+    let config = Config {
+        access: access().await?,
+        ..config
+    };
+    let running = axon_postgres_proxy_server::start(config).await?;
+    stop_signal().await;
+    tracing::info!(name: "server.stopping", "stop requested");
+    running.stop();
+    let stopped = running.wait().await;
+    telemetry.shutdown();
+    stopped?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{Mode, mode};
+
+    fn parsed(arguments: &[&str]) -> Result<Mode, String> {
+        mode(arguments.iter().map(|argument| (*argument).to_owned()))
+    }
+
+    #[test]
+    fn the_command_line_chooses_a_node_or_a_development_server() {
+        assert_eq!(parsed(&[]), Ok(Mode::Node));
+        assert_eq!(parsed(&["start-dev"]), Ok(Mode::Development(None)));
+        assert_eq!(
+            parsed(&["start-dev", "--db-file", "dev.db"]),
+            Ok(Mode::Development(Some(PathBuf::from("dev.db"))))
+        );
+        assert_eq!(parsed(&["--help"]), Ok(Mode::Help));
+        parsed(&["start-dev", "--db-file"]).unwrap_err();
+        parsed(&["start-dev", "--join", "other"]).unwrap_err();
+        parsed(&["serve"]).unwrap_err();
+    }
+}

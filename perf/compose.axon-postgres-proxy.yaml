@@ -1,0 +1,79 @@
+# Target: Axon Postgres Proxy, one node, with PostgreSQL in a container of its own.
+#
+#   docker build -f docker/Dockerfile --target server -t axon-postgres-proxy:server .
+#   docker compose -f perf/compose.yaml -f perf/compose.axon-postgres-proxy.yaml up -d
+#
+# Use with perf/targets/axon-postgres-proxy.toml.
+#
+# The server and the database each get their own limits, so their resource use can be
+# told apart and neither can starve the other. By default the two together get what the
+# axonserver target gets alone (4 CPUs, 4 GB), split evenly; change the split with
+# PERF_TARGET_CPUS / PERF_DATABASE_CPUS and PERF_TARGET_MEMORY / PERF_DATABASE_MEMORY.
+# The two are pinned to the four cores the axonserver target is pinned to, two each
+# (PERF_TARGET_CPUSET, PERF_DATABASE_CPUSET).
+
+services:
+  database:
+    image: postgres:18.6
+    # Settings as the default parameter group of Amazon RDS for PostgreSQL derives them for
+    # an instance of the database's memory (PERF_DATABASE_MEMORY, 2 GB by default) and less
+    # than 100 GB of storage: shared_buffers a quarter of memory, effective_cache_size half,
+    # maintenance_work_mem the larger of memory/62 and 64 MB, max_wal_size 2 GB. Change them
+    # with the memory. Everything else is PostgreSQL's default, as on RDS.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PERF_DATABASE_SHARED_BUFFERS:-512MB}
+      - -c
+      - effective_cache_size=${PERF_DATABASE_EFFECTIVE_CACHE_SIZE:-1GB}
+      - -c
+      - maintenance_work_mem=${PERF_DATABASE_MAINTENANCE_WORK_MEM:-64MB}
+      - -c
+      - max_wal_size=2GB
+    # Parallel queries share memory through /dev/shm, which Docker sizes at 64 MB.
+    shm_size: 256mb
+    environment:
+      POSTGRES_USER: axon_postgres_proxy
+      POSTGRES_PASSWORD: axon_postgres_proxy
+      POSTGRES_DB: axon_postgres_proxy
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "axon_postgres_proxy", "--dbname", "axon_postgres_proxy"]
+      interval: 1s
+      timeout: 2s
+      retries: 60
+    # The data lives in a named volume so that `down -v` removes it; an anonymous volume
+    # would be left behind every time the container is recreated.
+    volumes:
+      - database-data:/var/lib/postgresql
+    cpuset: ${PERF_DATABASE_CPUSET:-2-3}
+    cpus: ${PERF_DATABASE_CPUS:-2}
+    mem_limit: ${PERF_DATABASE_MEMORY:-2g}
+
+  target:
+    image: ${PERF_AXON_POSTGRES_PROXY_IMAGE:-axon-postgres-proxy:server}
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      AXON_POSTGRES_PROXY_DATABASE_URL: postgres://axon_postgres_proxy:axon_postgres_proxy@database:5432/axon_postgres_proxy
+      AXON_POSTGRES_PROXY_NODE_NAME: axon-postgres-proxy
+      # flushed or deferred; see perf/README.md.
+      AXON_POSTGRES_PROXY_APPEND_DURABILITY: ${PERF_AXON_POSTGRES_PROXY_DURABILITY:-flushed}
+    ports: ["9024:9024", "8124:8124"]
+    cpuset: ${PERF_TARGET_CPUSET:-0-1}
+    cpus: ${PERF_TARGET_CPUS:-2}
+    mem_limit: ${PERF_TARGET_MEMORY:-2g}
+
+  # PostgreSQL's own view of itself, for the dashboard and the report. Axon Postgres Proxy does not
+  # republish what the database measures.
+  database-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.16.0
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      DATA_SOURCE_NAME: postgresql://axon_postgres_proxy:axon_postgres_proxy@database:5432/axon_postgres_proxy?sslmode=disable
+    cpuset: ${PERF_MONITOR_CPUSET:-8-9}
+
+volumes:
+  database-data:

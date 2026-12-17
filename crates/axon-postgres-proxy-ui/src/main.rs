@@ -1,0 +1,106 @@
+//! The standalone Axon Postgres Proxy UI server.
+//!
+//! Serves the web UI and forwards its API calls to an Axon Postgres Proxy node, or to whichever of
+//! several can be reached. Configuration comes from
+//! the environment:
+//!
+//! | Variable | Meaning | Default |
+//! | --- | --- | --- |
+//! | `AXON_POSTGRES_PROXY_UI_UPSTREAM` | Base URL of an Axon Postgres Proxy node's HTTP endpoints, or of several nodes of one cluster separated by commas: the UI talks to one and turns to the next when it cannot be reached. `https` URLs are reached over TLS | `http://localhost:9024` |
+//! | `AXON_POSTGRES_PROXY_UI_PORT` | Port the UI is served on | 8080 |
+//! | `AXON_POSTGRES_PROXY_UI_TLS_CERT`, `AXON_POSTGRES_PROXY_UI_TLS_KEY` | PEM files of the certificate and key the UI is served with over TLS | none: no TLS |
+//! | `AXON_POSTGRES_PROXY_UI_UPSTREAM_CA_CERT` | PEM file of the certificate authority of the nodes' certificates | the public authorities |
+//! | `AXON_POSTGRES_PROXY_UI_UPSTREAM_CLIENT_CERT`, `AXON_POSTGRES_PROXY_UI_UPSTREAM_CLIENT_KEY` | PEM files of the certificate and key the UI presents to nodes that require one | none |
+//! | `AXON_POSTGRES_PROXY_UI_AUTH_PROVIDER_URL` | URL of an OIDC identity provider (its discovery document is under it) to sign users in with; setting it turns single sign-on on | none |
+//! | `AXON_POSTGRES_PROXY_UI_AUTH_CLIENT_ID` | The UI's client identifier at the provider | required with the provider |
+//! | `AXON_POSTGRES_PROXY_UI_AUTH_CLIENT_SECRET` | The UI's client secret at the provider, for a confidential client | none: a public client |
+//! | `AXON_POSTGRES_PROXY_UI_AUTH_CALLBACK_URL` | Where the provider sends the browser back: `/auth/sso/callback` on this server, as browsers reach it | required with the provider |
+//! | `AXON_POSTGRES_PROXY_UI_AUTH_SCOPES` | Scopes asked for, separated by commas | `openid,profile,email` |
+//! | `AXON_POSTGRES_PROXY_UI_AUTH_USE_ID_TOKEN_AS_BEARER` | Whether the UI presents the ID token to the nodes instead of the access token: `true` or `false` | `false` |
+//! | `AXON_POSTGRES_PROXY_UI_AUTH_PROVIDER_CA_CERT` | PEM file of the certificate authority of the provider's certificate | the public authorities |
+
+use std::error::Error;
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+
+use axon_postgres_proxy_security::tls::{ClientTls, KeyPairFiles, ServerTls, TlsListener};
+use axon_postgres_proxy_ui::{Sso, SsoSettings};
+use tokio::net::TcpListener;
+
+/// Port the UI is served on unless configured otherwise.
+const DEFAULT_PORT: u16 = 8080;
+
+/// Node the UI talks to unless configured otherwise: a server on this machine's default port.
+const DEFAULT_UPSTREAM: &str = "http://localhost:9024";
+
+/// Reads an optional setting from `variable`: `None` if it is not set or empty.
+fn optional(variable: &str) -> Option<String> {
+    std::env::var(variable).ok().filter(|value| !value.is_empty())
+}
+
+/// Reads the files of a certificate and its key from `cert` and `key`, which are set
+/// together or not at all.
+fn key_pair(cert: &str, key: &str) -> Result<Option<KeyPairFiles>, Box<dyn Error>> {
+    match (optional(cert), optional(key)) {
+        (Some(certificate), Some(private)) => Ok(Some(KeyPairFiles {
+            cert: certificate.into(),
+            key: private.into(),
+        })),
+        (None, None) => Ok(None),
+        _ => Err(format!("{cert} and {key} are set together or not at all").into()),
+    }
+}
+
+/// Completes when the process is asked to stop.
+async fn interrupted() {
+    let _ignored = tokio::signal::ctrl_c().await;
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    axon_postgres_proxy_security::tls::install_default_provider();
+    tracing_subscriber::fmt().init();
+    let upstream = optional("AXON_POSTGRES_PROXY_UI_UPSTREAM").unwrap_or_else(|| DEFAULT_UPSTREAM.to_owned());
+    let port = match optional("AXON_POSTGRES_PROXY_UI_PORT") {
+        Some(value) => value
+            .parse()
+            .map_err(|error| format!("AXON_POSTGRES_PROXY_UI_PORT is not a port: {error}"))?,
+        None => DEFAULT_PORT,
+    };
+    let upstream_tls = ClientTls {
+        root_cas: optional("AXON_POSTGRES_PROXY_UI_UPSTREAM_CA_CERT")
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+        identity: key_pair(
+            "AXON_POSTGRES_PROXY_UI_UPSTREAM_CLIENT_CERT",
+            "AXON_POSTGRES_PROXY_UI_UPSTREAM_CLIENT_KEY",
+        )?,
+        server_name: None,
+    };
+    let sso = SsoSettings::from_env()?.map(Sso::new).transpose()?.map(Arc::new);
+    let signs_in = sso.is_some();
+    let router = axon_postgres_proxy_ui::standalone_with(&upstream, sso, &upstream_tls)?;
+
+    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).await?;
+    tracing::info!(name: "ui.started", port, upstream = %upstream, signs_in, "serving the UI on {{port}} for {{upstream}}");
+    match key_pair("AXON_POSTGRES_PROXY_UI_TLS_CERT", "AXON_POSTGRES_PROXY_UI_TLS_KEY")? {
+        None => {
+            axum::serve(listener, router)
+                .with_graceful_shutdown(interrupted())
+                .await?;
+        }
+        Some(identity) => {
+            let tls = ServerTls {
+                identity,
+                client_cas: Vec::new(),
+                require_client_auth: false,
+            };
+            let listener = TlsListener::new(listener, tls.config(&[b"http/1.1"])?)?;
+            axum::serve(listener, router)
+                .with_graceful_shutdown(interrupted())
+                .await?;
+        }
+    }
+    Ok(())
+}
