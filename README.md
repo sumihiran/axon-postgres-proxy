@@ -46,6 +46,15 @@ what could skew the figures. The performance tests, and how to run them, are in
 [`tests/connector-acceptance/README.md`](tests/connector-acceptance/README.md) covers the Java
 connector's own tests, which run against the proxy.
 
+## Acknowledgements
+
+Two open-source projects shaped how the proxy is built:
+
+- [Temporal](https://github.com/temporalio/temporal): how a server on PostgreSQL is divided
+  into components, its development server, and its security model.
+- [ReadySet](https://github.com/readysettech/readyset): how a production Rust service is put
+  together, and how to declare, record, and export metrics in Rust.
+
 ## Development
 
 Axon Postgres Proxy was co-authored by Claude, Anthropic's AI.
