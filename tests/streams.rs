@@ -221,7 +221,9 @@ async fn streams_are_created_once_and_start_where_asked() {
         .expect_err("the policy differs");
     assert_eq!(conflict.code(), Code::Cancelled);
     assert!(
-        conflict.message().contains("has the sequencing policy SequentialPerAggregatePolicy"),
+        conflict
+            .message()
+            .contains("has the sequencing policy SequentialPerAggregatePolicy"),
         "{}",
         conflict.message()
     );
@@ -229,7 +231,9 @@ async fn streams_are_created_once_and_start_where_asked() {
         .await
         .expect_err("the policy is unknown");
     assert!(
-        unknown.message().starts_with("the sequencing policy NoSuchPolicy is not one of"),
+        unknown
+            .message()
+            .starts_with("the sequencing policy NoSuchPolicy is not one of"),
         "{}",
         unknown.message()
     );
