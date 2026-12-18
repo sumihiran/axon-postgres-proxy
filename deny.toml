@@ -17,12 +17,7 @@ all-features = true
 # crate depends on them directly; deeper in the graph Axon Postgres Proxy cannot replace them on its own.
 unmaintained = "workspace"
 yanked = "deny"
-ignore = [
-    # The Marvin attack recovers an RSA private key from the timing of decryption or signing.
-    # jsonwebtoken pulls in `rsa`, and Axon Postgres Proxy uses it only to verify tokens with the identity
-    # provider's public keys; the tests that sign tokens use EC keys. No patched release exists.
-    { id = "RUSTSEC-2023-0071", reason = "rsa is only used to verify signatures with public keys; no private-key operation runs" },
-]
+ignore = []
 
 [licenses]
 # Licences compatible with shipping Axon Postgres Proxy under Apache-2.0.

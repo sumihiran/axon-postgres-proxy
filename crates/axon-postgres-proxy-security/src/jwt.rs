@@ -608,7 +608,7 @@ mod tests {
                 ..Header::new(Algorithm::HS256)
             },
             &claims,
-            &EncodingKey::from_secret(b"secret"),
+            &EncodingKey::from_secret(b"secret").unwrap(),
         )
         .unwrap();
         assert!(matches!(mapper.claims(&hmac), Err(Refusal::Algorithm(_))));
