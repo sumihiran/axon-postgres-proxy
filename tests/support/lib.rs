@@ -458,6 +458,49 @@ impl Fixture {
         String::from_utf8_lossy(&printed).trim().to_owned()
     }
 
+    /// Has the database present the certificate of `pki`'s nodes and accept only connections
+    /// that speak TLS, as Amazon RDS does by default. The servers started from now on reach
+    /// it as `localhost`, a name the certificate is for.
+    pub async fn encrypt_database(&mut self, pki: &pki::Pki) {
+        let script = r#"
+            set -e
+            cd "$PGDATA"
+            printf '%s' "$1" > node.pem
+            printf '%s' "$2" > node.key
+            chown postgres node.pem node.key
+            chmod 0600 node.key
+            printf 'local all all trust\nhostssl all all all scram-sha-256\n' > pg_hba.conf
+            psql --username postgres --quiet \
+                --command "ALTER SYSTEM SET ssl_cert_file = 'node.pem'" \
+                --command "ALTER SYSTEM SET ssl_key_file = 'node.key'" \
+                --command "ALTER SYSTEM SET ssl = on" \
+                --command "SELECT pg_reload_conf()"
+            for attempt in $(seq 100); do
+                if psql "host=localhost user=postgres password=postgres sslmode=require" --command "SELECT 1"; then
+                    echo encrypted
+                    exit
+                fi
+                sleep 0.1
+            done
+        "#;
+        let read = |name| std::fs::read_to_string(pki.path(name)).expect("a PEM file is read");
+        let (certificate, key) = (read("node.pem"), read("node.key"));
+        let command = ExecCommand::new(["bash", "-c", script, "encrypt", certificate.as_str(), key.as_str()]);
+        let mut ran = self
+            .postgres()
+            .exec(command)
+            .await
+            .expect("the script runs in the container");
+        let printed = ran.stdout_to_vec().await.expect("the script prints its outcome");
+        assert!(
+            String::from_utf8_lossy(&printed).ends_with("encrypted\n"),
+            "the database accepts connections that speak TLS"
+        );
+        let url = self.database_url();
+        let url = url.replace("[::1]", "localhost").replace("127.0.0.1", "localhost");
+        self.database_url = Some(url);
+    }
+
     /// Returns the URL of the database the servers share.
     pub fn database_url(&self) -> &str {
         self.database_url

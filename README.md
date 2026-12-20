@@ -57,6 +57,11 @@ curl -X POST --retry 10 --retry-all-errors http://localhost:9024/v1/context/init
 | 9024 | Web UI, HTTP API, `/health` |
 | 9124 | Prometheus metrics |
 
+Connections to PostgreSQL are encrypted whenever the database offers TLS. To verify the database's
+certificate as well, mount its authority into the container and end the URL with
+`?sslmode=verify-full&sslrootcert=/path/to/ca.pem`. The container runs as user 65532, which must
+be able to read the file.
+
 Open <http://localhost:9024> to see the contexts and their events. Every setting is listed at the
 top of [`main.rs`](crates/axon-postgres-proxy-server/src/main.rs).
 

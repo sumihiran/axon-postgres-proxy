@@ -1,6 +1,7 @@
 //! TLS: the gRPC and HTTP listeners speak it with the node's certificate, gRPC clients
 //! can be required to present certificates of their own (mutual TLS), and the calls a
-//! node sends on to the leader speak it with the node's certificate.
+//! node sends on to the leader speak it with the node's certificate. The node's connections
+//! to PostgreSQL speak it if the database does, and verify the database if its URL says so.
 
 use std::time::Duration;
 
@@ -9,6 +10,7 @@ use axon_postgres_proxy_tests as common;
 use axon_postgres_proxy_frontend::proto::compat::CONTEXT_METADATA_KEY;
 use axon_postgres_proxy_frontend::proto::grpc::event::GetLastTokenRequest;
 use axon_postgres_proxy_frontend::proto::grpc::event::event_store_client::EventStoreClient;
+use axon_postgres_proxy_persistence::Store;
 use axon_postgres_proxy_server::Access;
 use common::pki::Pki;
 use common::{Fixture, event};
@@ -149,4 +151,62 @@ async fn an_append_is_sent_on_to_the_leader_over_tls_with_the_nodes_certificate(
             .unwrap(),
         0
     );
+}
+
+#[tokio::test]
+async fn a_server_reaches_a_database_that_accepts_only_tls() {
+    let pki = Pki::new();
+    let mut fixture = Fixture::without_servers("database-tls", Access::open()).await;
+    fixture.encrypt_database(&pki).await;
+
+    // As with libpq, a URL that says nothing about TLS takes it where the database offers it.
+    Store::connect(fixture.database_url())
+        .await
+        .expect("the store opens over TLS");
+
+    fixture.add_server().await;
+    fixture.context("orders").await;
+    let mut client = EventStoreClient::new(fixture.channel_to(0, "orders").await);
+    client
+        .append_event(tokio_stream::iter(vec![event("encrypted", 1)]))
+        .await
+        .expect("the append is stored");
+    assert_eq!(
+        client
+            .get_last_token(GetLastTokenRequest {})
+            .await
+            .unwrap()
+            .into_inner()
+            .token,
+        0
+    );
+}
+
+#[tokio::test]
+async fn the_database_is_verified_as_its_url_says() {
+    let pki = Pki::new();
+    let mut fixture = Fixture::without_servers("database-verified", Access::open()).await;
+    let plain = fixture.database_url().to_owned();
+    Store::connect(&format!("{plain}?sslmode=require"))
+        .await
+        .expect_err("a database without TLS is refused where TLS is required");
+
+    fixture.encrypt_database(&pki).await;
+    let url = fixture.database_url();
+    let trusting = |authority: &str| {
+        let path = pki.path(authority);
+        format!("{url}?sslmode=verify-full&sslrootcert={}", path.display())
+    };
+    Store::connect(&format!("{url}?sslmode=require"))
+        .await
+        .expect("an encrypted connection does not verify the database unless told to");
+    Store::connect(&trusting("nodes-ca.pem"))
+        .await
+        .expect("the database's certificate is from the authority the URL names");
+    Store::connect(&trusting("clients-ca.pem"))
+        .await
+        .expect_err("the database's certificate is from another authority");
+    Store::connect(&format!("{url}?sslmode=verify-full"))
+        .await
+        .expect_err("the database's certificate is not from a public authority");
 }

@@ -14,7 +14,7 @@ First alpha. See the [quick start and limits](https://github.com/sumihiran/axon-
 - Event processor administration
 - Web UI
 - Development server without PostgreSQL (`start-dev`)
-- Access tokens, OIDC, and TLS
+- Access tokens, OIDC, and TLS, to PostgreSQL included
 - Prometheus metrics and OpenTelemetry export
 
 [0.1.0-alpha.1]: https://github.com/sumihiran/axon-postgres-proxy/releases/tag/v0.1.0-alpha.1
