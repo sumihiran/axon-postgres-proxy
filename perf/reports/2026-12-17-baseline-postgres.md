@@ -174,6 +174,11 @@ scenario's slowest operation stayed under 70 ms. No operation failed.
 
 ## Threats to validity
 
+- **The load generator added a millisecond or more to most operations.** It waited on a timer
+  before each one and counted the wait as the target's, so append latencies and cycle times are
+  too high, and closed-loop throughput is too low, most of all with one writer. Catch-up, live
+  delivery and the steps within a cycle weren't timed that way. Fixed on 20 December 2026; these
+  figures don't compare with later runs.
 - **The split is fixed.** The proxy and PostgreSQL get two CPUs each and can't lend each other
   idle time.
 - **No network.** Client, proxy and database share one machine, so latencies are lower than

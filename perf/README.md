@@ -140,6 +140,11 @@ A scenario without a `rate` is closed-loop: each worker starts its next operatio
 previous one ends. That finds the maximum throughput at that concurrency, and its latency
 is the service time under saturation.
 
+Runs made before 20 December 2026 waited a millisecond or more before every operation of a
+closed loop, started those of an open loop that much late, and counted the wait as the
+target's. Don't compare later runs with them: their latencies are too high, and their
+closed-loop throughput too low, most of all where operations are short and writers few.
+
 A scenario with a `rate` is open-loop: operations are due at evenly spaced instants
 whatever the earlier ones did, and latency is measured from when an operation was due.
 If the target stalls, the operations queued behind the stall are charged for their wait.
@@ -164,6 +169,9 @@ less (coordinated omission).
   what the target can do, not a measurement of it.
 - Throughput is compared on the closed-loop scenarios and latency on the open-loop ones
   (those with a `rate`), for the reason given above.
+- "Target CPU" in a summary gives the cores each container of the target used, as the kernel
+  counts them, read at the start and the end of the measured window. It is counted the same
+  way for every target. Where it comes close to the container's limit, its CPU set the pace.
 - The other columns of "Resource use while measuring" come from Prometheus queries in the
   target file (`[resources]`), evaluated over each scenario's measured window. Add queries
   there for what a target publishes.

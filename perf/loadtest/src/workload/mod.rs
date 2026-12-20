@@ -13,6 +13,7 @@ use axon_postgres_proxy_frontend::proto::compat::ERROR_CODE_METADATA_KEY;
 use axon_postgres_proxy_frontend::proto::grpc::SerializedObject;
 use axon_postgres_proxy_frontend::proto::grpc::event::Event;
 use axon_postgres_proxy_frontend::proto::grpc::event::event_store_client::EventStoreClient;
+use tokio::sync::Semaphore;
 
 use crate::Error;
 use crate::config::Workload;
@@ -50,36 +51,73 @@ impl Run<'_> {
 pub(crate) struct Pace {
     stats: Arc<Stats>,
     started: Instant,
-    /// Operations per second across all workers, or `None` to run as fast as possible.
-    rate: Option<f64>,
+    /// What gives the turns at a fixed rate, or `None` to run as fast as possible.
+    turns: Option<Turns>,
+}
+
+/// The turns of operations at a fixed rate.
+#[derive(Clone)]
+struct Turns {
+    /// Operations per second across all workers.
+    rate: f64,
+    /// One permit for every operation that is due and not started.
+    due: Arc<Semaphore>,
+}
+
+/// Returns when the operation with this ordinal is due in a scenario that began at `started`.
+#[allow(clippy::cast_precision_loss, reason = "operation counts stay far below 2^53")]
+fn due_at(started: Instant, rate: f64, ordinal: u64) -> Instant {
+    started + Duration::from_secs_f64(ordinal as f64 / rate)
 }
 
 impl Pace {
     pub(crate) fn new(run: &Run<'_>, rate: Option<f64>) -> Self {
-        Self {
-            stats: Arc::clone(&run.stats),
-            started: run.started,
-            rate,
-        }
+        Self::starting(Arc::clone(&run.stats), run.started, rate)
+    }
+
+    /// Returns the pace of a scenario that started at `started`.
+    ///
+    /// At a fixed rate, a thread of its own gives the turns, until the scenario ends. The
+    /// timer of Tokio wakes a task a millisecond or more after its time, which is longer than
+    /// many an operation takes and would be measured as the target's; the system wakes a
+    /// thread within a fraction of that.
+    fn starting(stats: Arc<Stats>, started: Instant, rate: Option<f64>) -> Self {
+        let turns = rate.map(|rate| {
+            let due = Arc::new(Semaphore::new(0));
+            let (until, given) = (stats.until(), Arc::clone(&due));
+            std::thread::spawn(move || {
+                for ordinal in 0.. {
+                    let turn = due_at(started, rate, ordinal);
+                    if turn >= until {
+                        break;
+                    }
+                    std::thread::sleep(turn.saturating_duration_since(Instant::now()));
+                    given.add_permits(1);
+                }
+                // Wakes the workers that wait for a turn that will not come.
+                given.close();
+            });
+            Turns { rate, due }
+        });
+        Self { stats, started, turns }
     }
 
     /// Waits for the next operation's turn and returns when it was due, or `None` once the
     /// scenario is over.
     ///
+    /// Without a rate, the turn is now, and nothing is waited for: whatever time passed here
+    /// would count as the operation's.
+    ///
     /// At a fixed rate, operations are due at evenly spaced instants regardless of how long
     /// earlier ones took. Latency is measured from the due instant, so time an operation
     /// spends waiting behind a slow one counts against it instead of going unseen.
-    #[allow(clippy::cast_precision_loss, reason = "operation counts stay far below 2^53")]
     pub(crate) async fn next(&self) -> Option<Instant> {
-        let due = match self.rate {
-            Some(rate) => self.started + Duration::from_secs_f64(self.stats.issue() as f64 / rate),
-            None => Instant::now(),
+        let Some(turns) = &self.turns else {
+            let now = Instant::now();
+            return (now < self.stats.until()).then_some(now);
         };
-        if due >= self.stats.until() {
-            return None;
-        }
-        tokio::time::sleep_until(due.into()).await;
-        Some(due)
+        turns.due.acquire().await.ok()?.forget();
+        Some(due_at(self.started, turns.rate, self.stats.issue()))
     }
 }
 
@@ -182,5 +220,63 @@ pub(crate) async fn run(workload: &Workload, run: &Run<'_>) -> Result<(), Error>
         Workload::CatchUp(parameters) => catch_up::run(parameters, run).await,
         Workload::LiveStream(parameters) => live_stream::run(parameters, run).await,
         Workload::TaggedAppend(parameters) => tagged_append::run(parameters, run).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::pin;
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Waker};
+    use std::time::{Duration, Instant};
+
+    use super::Pace;
+    use crate::stats::Stats;
+
+    /// A pace that starts now and ends after `length`.
+    fn pace(rate: Option<f64>, length: Duration) -> Pace {
+        let started = Instant::now();
+        let stats = Arc::new(Stats::new("s", started, started + length));
+        Pace::starting(stats, started, rate)
+    }
+
+    #[tokio::test]
+    async fn without_a_rate_the_next_operation_starts_at_once() {
+        let pace = pace(None, Duration::from_secs(60));
+        let next = pin!(pace.next());
+        let polled = next.poll(&mut Context::from_waker(Waker::noop()));
+        assert!(
+            matches!(polled, Poll::Ready(Some(_))),
+            "a closed loop waited before its operation: {polled:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn at_a_rate_operations_start_when_they_are_due() {
+        let pace = pace(Some(1000.0), Duration::from_millis(300));
+        let (mut late, mut previous) = (Vec::new(), None);
+        while let Some(due) = pace.next().await {
+            let now = Instant::now();
+            assert!(now >= due, "an operation started before it was due");
+            if let Some(previous) = previous {
+                assert_eq!(due.duration_since(previous), Duration::from_millis(1));
+            }
+            previous = Some(due);
+            late.push(now.duration_since(due));
+        }
+        late.sort();
+        assert!(late.len() > 250, "only {} operations were due", late.len());
+        let median = late[late.len() / 2];
+        assert!(
+            median < Duration::from_micros(700),
+            "operations started {median:?} after they were due"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_pace_ends_with_the_scenario() {
+        for rate in [None, Some(1000.0)] {
+            assert_eq!(pace(rate, Duration::ZERO).next().await, None, "at rate {rate:?}");
+        }
     }
 }

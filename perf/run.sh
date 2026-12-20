@@ -133,6 +133,20 @@ describe() {
   echo "$image ($id), pinned to CPUs $cpuset, limited to $((nano_cpus / 1000000000)) CPUs and $((memory / 1048576)) MiB"
 }
 
+# The shell command that prints how much CPU time a container has used, as the kernel counts it.
+cpu_stat() { quoted "${docker[@]}" exec "$1" cat /sys/fs/cgroup/cpu.stat; }
+
+# Has the CPU use of a container measured, under the name given to it. Fails now if it cannot
+# be read, rather than leave it out of every report of the run.
+measure_cpu() {
+  local name=$1 container=$2
+  if ! sh -c "$(cpu_stat "$container")" | grep '^usage_usec ' >/dev/null; then
+    echo "perf/run.sh: cannot read the CPU time of $container (it takes control groups v2)" >&2
+    exit 1
+  fi
+  containers+=(--container-cpu "$name=$(cpu_stat "$container")")
+}
+
 commit=$(git rev-parse --short HEAD)
 [[ -z $(git status --porcelain --untracked-files=no) ]] || commit="$commit with uncommitted changes"
 engine=$("${docker[@]}" version --format '{{.Server.Version}}')
@@ -155,8 +169,11 @@ for run in $(seq 1 "$runs"); do
     --label "Target container=$(describe perf-target-1)"
     --label "Stack settings=$(stack_settings)"
   )
+  containers=()
+  measure_cpu target perf-target-1
   if "${docker[@]}" inspect perf-database-1 >/dev/null 2>&1; then
     labels+=(--label "Database container=$(describe perf-database-1)")
+    measure_cpu database perf-database-1
   fi
 
   log=$(mktemp)
@@ -170,7 +187,7 @@ for run in $(seq 1 "$runs"); do
   ${pin[@]+"${pin[@]}"} "$loadtest" \
     --target "perf/targets/$target.toml" --profile "perf/profiles/$profile.toml" \
     --prometheus http://localhost:9090 --out "$out" ${PERF_ONLY:+--only "$PERF_ONLY"} \
-    --before-scenario "$restart_target" --settle-seconds 15 "${labels[@]}" | tee "$log"
+    --before-scenario "$restart_target" --settle-seconds 15 "${labels[@]}" "${containers[@]}" | tee "$log"
   reports+=("$(sed -n 's/^Report written to \(.*\)\.json and \.md$/\1.json/p' "$log")")
   rm -f "$log"
 done

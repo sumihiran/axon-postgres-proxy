@@ -9,6 +9,7 @@
 //! ```
 
 mod config;
+mod container;
 mod report;
 mod stats;
 mod summary;
@@ -25,6 +26,7 @@ use clap::Parser;
 use metrics_exporter_prometheus::PrometheusBuilder;
 
 use crate::config::{Profile, Scenario, Target};
+use crate::container::Container;
 use crate::report::{Environment, ProfileInfo, Report, ScenarioReport, TargetInfo};
 use crate::stats::Stats;
 use crate::target::Server;
@@ -112,6 +114,12 @@ struct Arguments {
     /// the cores it was given.
     #[arg(long = "label", value_name = "NAME=VALUE")]
     labels: Vec<String>,
+    /// A container of the target whose CPU use to measure, as `name=command`; may be repeated.
+    ///
+    /// The command prints the `cpu.stat` of the container's control group, such as
+    /// `docker exec perf-target-1 cat /sys/fs/cgroup/cpu.stat`.
+    #[arg(long = "container-cpu", value_name = "NAME=COMMAND", value_parser = Container::parse)]
+    containers: Vec<Container>,
     /// Instead of running, print a summary of these JSON reports of the same target and
     /// profile: the median and the spread of every operation over the runs.
     #[arg(long, value_name = "REPORT", num_args = 1.., conflicts_with_all = ["target", "profile"])]
@@ -188,6 +196,7 @@ async fn run_scenario(
     profile: &Profile,
     scenario: &Scenario,
     prometheus: Option<&str>,
+    containers: &[Container],
 ) -> Result<ScenarioReport, Error> {
     let context = server.target().context.clone();
     println!("== {}: preparing", scenario.name);
@@ -221,6 +230,14 @@ async fn run_scenario(
         stats: Arc::clone(&stats),
         started,
     };
+    let mut reading = tokio::task::JoinSet::new();
+    for container in containers {
+        let container = container.clone();
+        reading.spawn(async move {
+            let cores = container.cores(started + warmup, started + warmup + measure).await;
+            (container.label(), cores)
+        });
+    }
     workload::run(&scenario.workload, &run).await?;
     let ended = std::time::SystemTime::now();
     // Over warm-up and measuring together: close to all of `WORKER_THREADS` means the load
@@ -250,6 +267,17 @@ async fn run_scenario(
     };
     if let Some(own_cpu) = own_cpu.filter(|cores| cores.is_finite()) {
         resources.insert(OWN_CPU.to_owned(), own_cpu);
+    }
+    while let Some(read) = reading.join_next().await {
+        let (label, cores) = read.map_err(|error| Error::Workload(error.to_string()))?;
+        match cores {
+            Ok(cores) => {
+                println!("   {label}: {cores:.2}");
+                resources.insert(label, cores);
+            }
+            // What was measured stands without it.
+            Err(reason) => eprintln!("axon-postgres-proxy-loadtest: no {label}: {reason}"),
+        }
     }
     Ok(ScenarioReport {
         scenario: scenario.clone(),
@@ -327,7 +355,8 @@ async fn run(arguments: Arguments) -> Result<(), Error> {
         if let Some(command) = &arguments.before_scenario {
             restart(&server, command, Duration::from_secs(arguments.settle_seconds)).await?;
         }
-        scenarios.push(run_scenario(&server, &profile, scenario, arguments.prometheus.as_deref()).await?);
+        let prometheus = arguments.prometheus.as_deref();
+        scenarios.push(run_scenario(&server, &profile, scenario, prometheus, &arguments.containers).await?);
     }
 
     let report = Report {

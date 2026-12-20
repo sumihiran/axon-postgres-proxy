@@ -75,6 +75,8 @@ struct Gathered {
     samples: BTreeMap<Key, Samples>,
     /// Cores the load generator used, by scenario, one entry per run.
     own_cpu: BTreeMap<String, Vec<f64>>,
+    /// Cores the target's containers used, by container and scenario, one entry per run.
+    container_cpu: BTreeMap<String, BTreeMap<String, Vec<f64>>>,
 }
 
 /// Gathers the figures of every operation over the runs.
@@ -82,11 +84,21 @@ fn collect(reports: &[(&PathBuf, Value)]) -> Gathered {
     let mut order: Vec<Key> = Vec::new();
     let mut samples: BTreeMap<Key, Samples> = BTreeMap::new();
     let mut own_cpu: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut container_cpu: BTreeMap<String, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
     for (_, report) in reports {
         for scenario in report["scenarios"].as_array().into_iter().flatten() {
             let name = scenario["scenario"]["name"].as_str().unwrap_or_default();
             if let Some(cores) = scenario["resources"][crate::OWN_CPU].as_f64() {
                 own_cpu.entry(name.to_owned()).or_default().push(cores);
+            }
+            for (label, value) in scenario["resources"].as_object().into_iter().flatten() {
+                let Some(container) = label.strip_suffix(crate::container::CPU) else {
+                    continue;
+                };
+                if let Some(cores) = value.as_f64() {
+                    let scenarios = container_cpu.entry(container.trim_end().to_owned()).or_default();
+                    scenarios.entry(name.to_owned()).or_default().push(cores);
+                }
             }
             for operation in scenario["operations"].as_array().into_iter().flatten() {
                 let key = (
@@ -116,16 +128,24 @@ fn collect(reports: &[(&PathBuf, Value)]) -> Gathered {
         order,
         samples,
         own_cpu,
+        container_cpu,
     }
 }
 
-/// Writes the table of operations and the load generator's CPU use.
+/// Writes the table of operations and the CPU use of the load generator and the target.
 fn table(summary: &mut String, gathered: &Gathered) {
     let Gathered {
         order,
         samples,
         own_cpu,
+        container_cpu,
     } = gathered;
+    let mut scenarios: Vec<&String> = Vec::new();
+    for (scenario, _) in order {
+        if !scenarios.contains(&scenario) {
+            scenarios.push(scenario);
+        }
+    }
     // Writing to a `String` cannot fail.
     let _ = writeln!(
         summary,
@@ -168,15 +188,32 @@ fn table(summary: &mut String, gathered: &Gathered) {
             summary,
             "| Scenario | cores, median | highest run |\n| --- | ---: | ---: |"
         );
-        let mut seen: Vec<&String> = Vec::new();
-        for (scenario, _) in order {
-            if seen.contains(&scenario) {
-                continue;
-            }
-            seen.push(scenario);
-            if let Some(cores) = own_cpu.get(scenario) {
+        for scenario in &scenarios {
+            if let Some(cores) = own_cpu.get(*scenario) {
                 let _ = writeln!(summary, "| {scenario} | {:.2} | {:.2} |", median(cores), most(cores));
             }
+        }
+    }
+
+    if !container_cpu.is_empty() {
+        let _ = writeln!(
+            summary,
+            "\n## Target CPU\n\nCores each container of the target used, median over the runs. Where this \
+             comes close to what the container is limited to, its CPU set the pace.\n"
+        );
+        let names: Vec<&str> = container_cpu.keys().map(String::as_str).collect();
+        let _ = writeln!(summary, "| Scenario | {} |", names.join(" | "));
+        let _ = writeln!(summary, "| --- |{}", " ---: |".repeat(names.len()));
+        for scenario in &scenarios {
+            let cells: Vec<String> = container_cpu
+                .values()
+                .map(|cores| {
+                    cores
+                        .get(*scenario)
+                        .map_or_else(|| "–".to_owned(), |cores| format!("{:.2}", median(cores)))
+                })
+                .collect();
+            let _ = writeln!(summary, "| {scenario} | {} |", cells.join(" | "));
         }
     }
 }
@@ -279,5 +316,31 @@ mod tests {
     fn spread_is_the_range_as_a_share_of_the_median() {
         assert!((spread(&[90.0, 100.0, 110.0]) - 20.0).abs() < 1e-9);
         assert!(spread(&[0.0, 0.0]).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_summary_gives_the_cpu_of_every_container() {
+        let report = |proxy: f64, database: f64| {
+            serde_json::json!({"scenarios": [{
+                "scenario": {"name": "append"},
+                "operations": [{"operation": "append"}],
+                "resources": {
+                    "proxy container CPU (cores, avg)": proxy,
+                    "database container CPU (cores, avg)": database,
+                },
+            }]})
+        };
+        let path = PathBuf::from("report.json");
+        let reports = [
+            (&path, report(1.0, 0.5)),
+            (&path, report(1.2, 0.7)),
+            (&path, report(1.1, 1.9)),
+        ];
+        let mut summary = String::new();
+        table(&mut summary, &collect(&reports));
+        assert!(
+            summary.contains("| Scenario | database | proxy |\n| --- | ---: | ---: |\n| append | 0.70 | 1.10 |"),
+            "{summary}"
+        );
     }
 }
