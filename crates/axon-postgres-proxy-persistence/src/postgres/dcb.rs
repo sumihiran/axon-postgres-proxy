@@ -50,6 +50,10 @@ fn order(range: Range) -> &'static str {
 /// the criterion's first tag, or the events of its names. Starting from the events and
 /// probing their tags instead reads every event in the range, however few match.
 ///
+/// What else the criterion asks for is looked up per match, in a subquery that yields a value
+/// and not with `EXISTS`, which PostgreSQL may turn into a join; see [`push_read`] for what a
+/// join costs under a plan made while the tables were empty.
+///
 /// The criterion must ask for something; see [`selects_everything`].
 fn push_matches<'a>(query: &mut QueryBuilder<'a, Pg>, context: ContextRef<'a>, criterion: &Criterion, range: Range) {
     let alias = if let Some((first, others)) = criterion.tags.split_first() {
@@ -64,22 +68,22 @@ fn push_matches<'a>(query: &mut QueryBuilder<'a, Pg>, context: ContextRef<'a>, c
         for tag in others {
             query
                 .push(
-                    " AND EXISTS (SELECT 1 FROM dcb_tags o WHERE o.context_id = t.context_id \
+                    " AND (SELECT true FROM dcb_tags o WHERE o.context_id = t.context_id \
                      AND o.sequence = t.sequence AND o.key = ",
                 )
                 .push_bind(tag.key.clone())
                 .push(" AND o.value = ")
                 .push_bind(tag.value.clone())
-                .push(")");
+                .push(" LIMIT 1)");
         }
         if !criterion.names.is_empty() {
             query
                 .push(
-                    " AND EXISTS (SELECT 1 FROM dcb_events n WHERE n.context_id = t.context_id \
+                    " AND (SELECT true FROM dcb_events n WHERE n.context_id = t.context_id \
                      AND n.sequence = t.sequence AND n.name = ANY(",
                 )
                 .push_bind(criterion.names.clone())
-                .push("))");
+                .push(") LIMIT 1)");
         }
         "t"
     } else {
@@ -183,7 +187,10 @@ fn push_read<'a>(
             .push_bind(limit);
     } else {
         // The matches are found first and kept apart, so that the events are looked up
-        // by the few sequences found and never walked in order in search of them.
+        // by the few sequences found and never walked in order in search of them. Each is
+        // looked up in a subquery of its own, which `LIMIT` keeps PostgreSQL from turning into
+        // a join: it may keep the plan it makes while the table is still empty, and a join
+        // planned then reads every event of the context for each match.
         query.push("WITH matches AS MATERIALIZED (SELECT u.sequence FROM (");
         for (index, criterion) in criteria.iter().enumerate() {
             if index > 0 {
@@ -195,11 +202,14 @@ fn push_read<'a>(
             .push(format!(") u ORDER BY u.sequence{} LIMIT ", order(range)))
             .push_bind(limit)
             .push(format!(
-                ") SELECT {columns} FROM matches m JOIN dcb_events e \
-                 ON e.sequence = m.sequence AND e.context_id = "
+                ") SELECT e.* FROM matches m CROSS JOIN LATERAL \
+                 (SELECT {columns} FROM dcb_events e WHERE e.context_id = "
             ));
         push_id(query, context);
-        query.push(format!(" ORDER BY e.sequence{}", order(range)));
+        query.push(format!(
+            " AND e.sequence = m.sequence LIMIT 1) e ORDER BY e.sequence{}",
+            order(range)
+        ));
     }
 }
 
@@ -582,13 +592,13 @@ mod tests {
         assert!(
             sql.starts_with(
                 "(SELECT t.sequence FROM dcb_tags t WHERE t.context_id = (SELECT id FROM contexts WHERE name = $1) AND t.key = $2 AND t.value = $3 \
-                 AND t.sequence >= $4 AND t.sequence < $5 AND EXISTS (SELECT 1 FROM dcb_tags o"
+                 AND t.sequence >= $4 AND t.sequence < $5 AND (SELECT true FROM dcb_tags o"
             ),
             "{sql}"
         );
-        assert!(sql.contains("o.key = $6 AND o.value = $7)"), "{sql}");
+        assert!(sql.contains("o.key = $6 AND o.value = $7 LIMIT 1)"), "{sql}");
         assert!(
-            sql.ends_with("n.name = ANY($8)) ORDER BY t.sequence LIMIT $9)"),
+            sql.ends_with("n.name = ANY($8) LIMIT 1) ORDER BY t.sequence LIMIT $9)"),
             "{sql}"
         );
     }

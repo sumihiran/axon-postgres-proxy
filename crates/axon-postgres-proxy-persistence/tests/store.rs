@@ -1335,3 +1335,163 @@ async fn postgres_a_node_that_hears_of_another_nodes_append_reads_it_from_the_da
         .unwrap();
     assert_eq!(store.in_memory("c"), Some(3..4));
 }
+
+/// How many events [`rows_read_under_a_plan_made_on_empty_tables`] stores.
+const MANY: i64 = 20_000;
+
+/// How many of the [`MANY`] events carry the tag, and the name, that its reads ask for.
+const MATCHES: i64 = 50;
+
+/// A way of reading events by criteria.
+#[derive(Debug, Clone, Copy)]
+enum Reading {
+    WithHead,
+    Range,
+    Backward,
+}
+
+/// Reads the events that match `criteria` on a connection that first did so often enough,
+/// while the tables were empty, to have kept its plan, and returns how many rows of events
+/// and tags the database read for it.
+///
+/// Uses a database of its own, `name`, on the server at `server`, whose statistics of the
+/// tables are never refreshed: refreshing them has PostgreSQL plan the statement anew.
+async fn rows_read_under_a_plan_made_on_empty_tables(
+    server: &str,
+    name: &str,
+    reading: Reading,
+    criteria: &[Criterion],
+) -> i64 {
+    let admin = sqlx::PgPool::connect(&format!("{server}/postgres")).await.unwrap();
+    sqlx::raw_sql(&format!("CREATE DATABASE {name}"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let url = format!("{server}/{name}");
+    let store = Store::open(&Database::Postgres {
+        url: url.clone(),
+        replica_url: None,
+        session_url: None,
+        // One, so that every read finds the plans of those before it.
+        connections: Some(1),
+    })
+    .await
+    .unwrap();
+    assert!(store.create_context("c").await.unwrap());
+    let database = sqlx::PgPool::connect(&url).await.unwrap();
+    for table in ["dcb_events", "dcb_tags"] {
+        sqlx::raw_sql(&format!("ALTER TABLE {table} SET (autovacuum_enabled = off)"))
+            .execute(&database)
+            .await
+            .unwrap();
+    }
+    let read = async || match reading {
+        Reading::WithHead => {
+            store
+                .read_dcb_head_and_events("c", 0, criteria, 100, false)
+                .await
+                .unwrap()
+                .1
+        }
+        Reading::Range => store.read_dcb_events("c", 0, MANY, criteria, 100).await.unwrap(),
+        Reading::Backward => store
+            .read_dcb_events_backward("c", MANY, criteria, 100, false)
+            .await
+            .unwrap(),
+    };
+
+    // PostgreSQL plans a statement for the values at hand five times before it may keep one
+    // plan for all.
+    for _ in 0..8 {
+        assert_eq!(read().await, []);
+    }
+    let every = MANY / MATCHES;
+    sqlx::raw_sql(&format!(
+        "INSERT INTO dcb_events (context_id, sequence, timestamp, name, body) \
+         SELECT 1, g, g, CASE g % {every} WHEN 7 THEN 'wanted' ELSE 'other' END, 'body' \
+         FROM generate_series(0, {MANY} - 1) g; \
+         INSERT INTO dcb_tags (context_id, sequence, key, value) \
+         SELECT 1, g, 'entity', convert_to((g % {every})::text, 'UTF8') FROM generate_series(0, {MANY} - 1) g; \
+         INSERT INTO dcb_tags (context_id, sequence, key, value) \
+         SELECT 1, g, 'kind', 'all' FROM generate_series(0, {MANY} - 1) g; \
+         UPDATE contexts SET next_token = {MANY} WHERE id = 1"
+    ))
+    .execute(&database)
+    .await
+    .unwrap();
+    assert_eq!(i64::try_from(read().await.len()).unwrap(), MATCHES);
+
+    // A connection reports what it read when it closes, at the latest.
+    drop(store);
+    for _ in 0..100 {
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT SUM(COALESCE(seq_tup_read, 0) + COALESCE(idx_tup_fetch, 0))::bigint \
+             FROM pg_stat_user_tables WHERE relname IN ('dcb_events', 'dcb_tags')",
+        )
+        .fetch_one(&database)
+        .await
+        .unwrap();
+        if rows >= MATCHES {
+            return rows;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the connection never reported what it read");
+}
+
+/// A read by criteria looks up the events it returns by their keys, and never reads the
+/// context once per match, also when PostgreSQL made the plan it keeps for the statement while
+/// the tables were still empty, when reading all of a context looked as cheap.
+#[tokio::test]
+async fn postgres_reads_by_criteria_look_events_up_by_key_however_empty_the_tables_were() {
+    let subject = Subject::postgres().await;
+    let Database::Postgres { url, .. } = &subject.database else {
+        unreachable!("a PostgreSQL subject")
+    };
+    let server = url.strip_suffix("/postgres").unwrap();
+    let criterion = |names: &[&str], tags: &[Tag]| Criterion {
+        names: names.iter().map(|&name| name.to_owned()).collect(),
+        tags: tags.to_vec(),
+    };
+    let (entity, kind) = (tag("entity", "7"), tag("kind", "all"));
+    let one_tag = vec![criterion(&[], std::slice::from_ref(&entity))];
+    let shapes = [
+        ("with_head", Reading::WithHead, one_tag.clone()),
+        ("in_a_range", Reading::Range, one_tag.clone()),
+        ("backward", Reading::Backward, one_tag.clone()),
+        (
+            "two_tags",
+            Reading::WithHead,
+            vec![criterion(&[], &[entity.clone(), kind])],
+        ),
+        (
+            "tag_and_name",
+            Reading::WithHead,
+            vec![criterion(&["wanted"], &[entity])],
+        ),
+        ("name", Reading::WithHead, vec![criterion(&["wanted"], &[])]),
+        (
+            "two_criteria",
+            Reading::WithHead,
+            vec![one_tag[0].clone(), criterion(&["wanted"], &[])],
+        ),
+    ];
+    let mut scans = Vec::new();
+    for (name, reading, criteria) in shapes {
+        let rows = rows_read_under_a_plan_made_on_empty_tables(server, name, reading, &criteria).await;
+        // Each match is looked up a few times at most: in the tags, by name, and as an event.
+        // The matches of names alone may be found by walking the context, but only once.
+        let walked = if criteria.iter().any(|one| one.tags.is_empty()) {
+            MANY
+        } else {
+            0
+        };
+        if rows > walked + MATCHES * 5 {
+            scans.push((name, rows));
+        }
+    }
+    assert!(
+        scans.is_empty(),
+        "read far more rows than the {MATCHES} that match: {scans:?}"
+    );
+}
