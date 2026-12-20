@@ -32,5 +32,8 @@ flamegraph.svg
 # Performance campaigns: their state, and the worktrees they measure (see perf/campaign.sh)
 /perf/baselines/campaigns/
 
+# Axon Server's results: its terms forbid sharing them, so they stay out of the repository
+/perf/baselines/axonserver-*
+
 # Claude Code local settings
 .claude/settings.local.json
