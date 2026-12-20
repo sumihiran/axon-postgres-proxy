@@ -24,6 +24,15 @@ struct Reading {
     at: Instant,
 }
 
+impl Reading {
+    /// Returns the cores used on average since `before`, or `None` if the CPU time went
+    /// backwards: a container that was replaced in between starts counting anew.
+    fn cores_since(&self, before: &Self) -> Option<f64> {
+        let used = self.used.checked_sub(before.used)?;
+        Some(used.as_secs_f64() / self.at.duration_since(before.at).as_secs_f64())
+    }
+}
+
 /// Returns the CPU time in the `cpu.stat` of a control group.
 fn cpu_time(stat: &str) -> Option<Duration> {
     let usage = stat.lines().find_map(|line| line.strip_prefix("usage_usec "))?;
@@ -55,12 +64,9 @@ impl Container {
         let before = self.read().await?;
         tokio::time::sleep_until(until.into()).await;
         let after = self.read().await?;
-        // A container that was replaced in between starts counting anew.
-        let used = after
-            .used
-            .checked_sub(before.used)
-            .ok_or_else(|| format!("the CPU time of the {} container went backwards", self.name))?;
-        Ok(used.as_secs_f64() / after.at.duration_since(before.at).as_secs_f64())
+        after
+            .cores_since(&before)
+            .ok_or_else(|| format!("the CPU time of the {} container went backwards", self.name))
     }
 
     async fn read(&self) -> Result<Reading, String> {
@@ -105,19 +111,46 @@ mod tests {
         }
     }
 
+    #[test]
+    fn cores_are_the_cpu_time_used_over_the_time_between_the_readings() {
+        let at = Instant::now();
+        let before = Reading {
+            used: Duration::from_secs(10),
+            at,
+        };
+        let after = Reading {
+            used: Duration::from_secs(13),
+            at: at + Duration::from_secs(2),
+        };
+        assert_eq!(after.cores_since(&before), Some(1.5));
+    }
+
+    #[test]
+    fn a_container_that_started_anew_has_no_cores_to_report() {
+        let at = Instant::now();
+        let before = Reading {
+            used: Duration::from_secs(10),
+            at,
+        };
+        let after = Reading {
+            used: Duration::from_secs(1),
+            at: at + Duration::from_secs(2),
+        };
+        assert_eq!(after.cores_since(&before), None);
+    }
+
     #[tokio::test]
-    async fn cores_are_the_cpu_time_used_over_the_time_between_the_readings() {
-        // A counter that advances as the clock does is that of one busy core.
+    async fn a_container_is_read_at_both_ends_of_the_window() {
+        // A counter that stands still is that of an idle container, however long the command
+        // takes to start.
         let container = Container {
             name: "target".to_owned(),
-            command: "perl -MTime::HiRes=time -e 'printf \"usage_usec %d\\n\", time * 1e6'".to_owned(),
+            command: "echo usage_usec 1500000".to_owned(),
         };
-        let from = Instant::now() + Duration::from_millis(50);
-        let cores = container
-            .cores(from, from + Duration::from_secs(1))
-            .await
-            .expect("the command prints a counter");
-        assert!((cores - 1.0).abs() < 0.1, "{cores}");
+        let from = Instant::now();
+        let until = from + Duration::from_millis(50);
+        assert_eq!(container.cores(from, until).await, Ok(0.0));
+        assert!(Instant::now() >= until, "the window was cut short");
     }
 
     #[tokio::test]
