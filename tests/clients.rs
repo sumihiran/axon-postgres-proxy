@@ -134,7 +134,10 @@ async fn a_client_is_sent_to_the_node_that_holds_fewest_of_its_application() {
 
 #[tokio::test]
 async fn a_node_that_holds_too_many_clients_asks_one_to_connect_again() {
-    let fixture = two_servers(Duration::from_millis(200)).await;
+    // Long enough for the client that is asked to be back before the node counts again: until it
+    // is, the node holds two more than the other and asks the next one.
+    let rate = Duration::from_secs(2);
+    let fixture = two_servers(rate).await;
     let mut clients = Vec::new();
     for client in 0..3 {
         clients.push(connect(&fixture, 0, &format!("shop-{client}"), "shop").await);
@@ -166,7 +169,7 @@ async fn a_node_that_holds_too_many_clients_asks_one_to_connect_again() {
 
     // Two here and one there is as even as three clients get: the others are left alone.
     for client in &mut clients {
-        assert!(!asked_to_reconnect(client, QUIET * 2).await);
+        assert!(!asked_to_reconnect(client, rate).await);
     }
 }
 

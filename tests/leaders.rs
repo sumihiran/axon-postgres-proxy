@@ -10,6 +10,8 @@
 use axon_postgres_proxy_tests as common;
 
 use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axon_postgres_proxy_frontend::metrics::{APPEND, CONTEXT_LABEL, NODE_LABEL};
@@ -2262,14 +2264,23 @@ async fn appends_racing_a_change_of_leader_are_written_in_their_term_or_not_at_a
     let mut second = store.leader_session("second", SESSION_TIMEOUT).await.unwrap();
     let old = first.try_lead("orders", "http://first").await.unwrap().unwrap();
 
-    // Writers of the first term keep appending while the term ends under them.
+    // Writers of the first term keep appending until the next one has begun, and a few times after.
+    let begun = Arc::new(AtomicBool::new(false));
     let mut writers = tokio::task::JoinSet::new();
     for writer in 0..8 {
         let store = store.clone();
+        let begun = Arc::clone(&begun);
         writers.spawn(async move {
             let mut written = Vec::new();
             let mut refused = 0;
-            for attempt in 0..150 {
+            let mut late = 0;
+            for attempt in 0.. {
+                if begun.load(Ordering::Relaxed) {
+                    late += 1;
+                }
+                if late > 10 {
+                    break;
+                }
                 let name = format!("{writer}-{attempt}");
                 match store
                     .append_dcb_events("orders", Some(old), None, None, vec![new_event(&name)])
@@ -2283,7 +2294,10 @@ async fn appends_racing_a_change_of_leader_are_written_in_their_term_or_not_at_a
             (written, refused)
         });
     }
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    // The term ends once its writers are at work, however long that takes them.
+    while store.next_position("orders").await.unwrap() < 50 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
     first.release("orders").await.unwrap();
     let new = second.try_lead("orders", "http://second").await.unwrap().unwrap();
     // The first position of the new term: nothing of the old one may land at or after it.
@@ -2292,15 +2306,12 @@ async fn appends_racing_a_change_of_leader_are_written_in_their_term_or_not_at_a
         .await
         .unwrap()
         .first_sequence;
+    begun.store(true, Ordering::Relaxed);
     let outcomes = writers.join_all().await;
 
     let written: Vec<&(i64, String)> = outcomes.iter().flat_map(|(written, _)| written).collect();
     let refused: usize = outcomes.iter().map(|(_, refused)| refused).sum();
-    assert_eq!(written.len() + refused, 8 * 150);
-    assert!(
-        refused > 0 && !written.is_empty(),
-        "the term ended while its writers were at work"
-    );
+    assert!(refused >= 8 * 10, "every writer is refused once the new term has begun");
     assert!(
         written.iter().all(|(position, _)| *position < boundary),
         "no append of the old term is stored after the new term began"
