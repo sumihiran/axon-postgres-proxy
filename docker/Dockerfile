@@ -13,6 +13,10 @@
 #
 #   docker build -f docker/Dockerfile --target ui -t axon-postgres-proxy:ui .
 #       the web UI alone. It forwards to the node named by AXON_POSTGRES_PROXY_UI_UPSTREAM.
+#
+# The images hold the C library, the certificate authorities, and the program: no shell, and no
+# package manager. They run as user 65532, so what is mounted into them must be readable by that
+# user, and a database file goes on a volume at /data.
 
 FROM rust:1.99-bookworm AS build
 WORKDIR /src
@@ -22,23 +26,26 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p axon-postgres-proxy-server -p axon-postgres-proxy-ui \
     && cp target/release/axon-postgres-proxy target/release/axon-postgres-proxy-ui /usr/local/bin/ \
     # Debug information is most of the binary's size; backtraces still name functions without it.
-    && strip --strip-debug /usr/local/bin/axon-postgres-proxy /usr/local/bin/axon-postgres-proxy-ui
+    && strip --strip-debug /usr/local/bin/axon-postgres-proxy /usr/local/bin/axon-postgres-proxy-ui \
+    && mkdir /data
 
-FROM debian:bookworm-slim AS server
+FROM gcr.io/distroless/cc-debian13:nonroot AS base
+COPY --from=build --chown=65532:65532 /data /data
+
+FROM base AS server
 COPY --from=build /usr/local/bin/axon-postgres-proxy /usr/local/bin/axon-postgres-proxy
 COPY LICENSE NOTICE /usr/share/doc/axon-postgres-proxy/
 EXPOSE 9024 8124 9124
 ENTRYPOINT ["axon-postgres-proxy"]
 
-FROM debian:bookworm-slim AS ui
+FROM base AS ui
 COPY --from=build /usr/local/bin/axon-postgres-proxy-ui /usr/local/bin/axon-postgres-proxy-ui
 COPY LICENSE NOTICE /usr/share/doc/axon-postgres-proxy/
 EXPOSE 8080
 ENTRYPOINT ["axon-postgres-proxy-ui"]
 
-FROM debian:bookworm-slim AS dev
+FROM base AS dev
 COPY --from=build /usr/local/bin/axon-postgres-proxy /usr/local/bin/axon-postgres-proxy
 COPY LICENSE NOTICE /usr/share/doc/axon-postgres-proxy/
-RUN mkdir /data
 EXPOSE 9024 8124 9124
 ENTRYPOINT ["axon-postgres-proxy", "start-dev"]
