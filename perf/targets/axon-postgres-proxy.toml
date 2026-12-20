@@ -13,6 +13,6 @@ initialize = true
 # What Axon Postgres Proxy and its database report about themselves, read from Prometheus after each scenario.
 [resources]
 "axon-postgres-proxy connections in use (max)" = "max_over_time(axon_postgres_proxy_database_pool_connections{job=\"target\", state=\"in_use\"}[$window])"
-"database commits (per s, avg)" = "sum(rate(pg_stat_database_xact_commit{job=\"database\", datname=\"axon-postgres-proxy\"}[$window]))"
-"database size (MiB, max)" = "max_over_time(pg_database_size_bytes{job=\"database\", datname=\"axon-postgres-proxy\"}[$window]) / 1048576"
-"database rows read (per s, avg)" = "sum(rate(pg_stat_database_tup_returned{job=\"database\", datname=\"axon-postgres-proxy\"}[$window]))"
+"database commits (per s, avg)" = "sum(rate(pg_stat_database_xact_commit{job=\"database\", datname=\"axon_postgres_proxy\"}[$window]))"
+"database size (MiB, max)" = "max_over_time(pg_database_size_bytes{job=\"database\", datname=\"axon_postgres_proxy\"}[$window]) / 1048576"
+"database rows read (per s, avg)" = "sum(rate(pg_stat_database_tup_returned{job=\"database\", datname=\"axon_postgres_proxy\"}[$window]))"

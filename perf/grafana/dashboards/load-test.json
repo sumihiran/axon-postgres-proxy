@@ -1091,7 +1091,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(pg_stat_database_xact_commit{job=\"database\",datname=\"axon-postgres-proxy\"}[5s]))",
+          "expr": "sum(rate(pg_stat_database_xact_commit{job=\"database\",datname=\"axon_postgres_proxy\"}[5s]))",
           "legendFormat": "commits per second"
         },
         {
@@ -1100,7 +1100,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(pg_stat_database_xact_rollback{job=\"database\",datname=\"axon-postgres-proxy\"}[5s]))",
+          "expr": "sum(rate(pg_stat_database_xact_rollback{job=\"database\",datname=\"axon_postgres_proxy\"}[5s]))",
           "legendFormat": "rollbacks per second"
         }
       ]
@@ -1153,7 +1153,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (state) (pg_stat_activity_count{job=\"database\",datname=\"axon-postgres-proxy\"})",
+          "expr": "sum by (state) (pg_stat_activity_count{job=\"database\",datname=\"axon_postgres_proxy\"})",
           "legendFormat": "{{state}}"
         }
       ]
@@ -1206,7 +1206,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(pg_stat_database_tup_inserted{job=\"database\",datname=\"axon-postgres-proxy\"}[5s]))",
+          "expr": "sum(rate(pg_stat_database_tup_inserted{job=\"database\",datname=\"axon_postgres_proxy\"}[5s]))",
           "legendFormat": "inserted per second"
         },
         {
@@ -1215,7 +1215,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(pg_stat_database_tup_fetched{job=\"database\",datname=\"axon-postgres-proxy\"}[5s]))",
+          "expr": "sum(rate(pg_stat_database_tup_fetched{job=\"database\",datname=\"axon_postgres_proxy\"}[5s]))",
           "legendFormat": "fetched per second"
         }
       ]
