@@ -4,7 +4,7 @@ Storage for Axon Postgres Proxy. Events are opaque byte bodies plus the columns 
 
 ## What the database must offer
 
-Plain PostgreSQL (Axon Postgres Proxy is tested on 18.6, the version it runs on Amazon RDS): no extension, no parameter, no privilege beyond owning the schema. It runs on Amazon RDS for PostgreSQL as an ordinary master user.
+Plain PostgreSQL (Axon Postgres Proxy is tested on 18.7, which Amazon RDS offers): no extension, no parameter, no privilege beyond owning the schema. It runs on Amazon RDS for PostgreSQL as an ordinary master user.
 
 The schema is one migration, `migrations/0001_schema.sql`, which creates it as it is; there is no history of earlier schemas to replay. The server runs no DDL once the schema exists: contexts are rows in shared tables, and deleting one deletes its rows.
 
@@ -58,4 +58,4 @@ Three tables are `UNLOGGED`: `platform_clients`, `processor_instances`, and `pro
 
 ## Tests
 
-`tests/store.rs` holds the store to its contract on both engines. Each test is written once and run twice, as `turso::<test>` on a database in memory and as `postgres::<test>` on PostgreSQL 18.6 in a container of its own (Testcontainers, so Docker must be running). What only one engine does is tested after them, under that engine's name. `cargo test -p axon-postgres-proxy-persistence --test store turso::` runs the Turso half without Docker.
+`tests/store.rs` holds the store to its contract on both engines. Each test is written once and run twice, as `turso::<test>` on a database in memory and as `postgres::<test>` on PostgreSQL 18.7 in a container of its own (Testcontainers, so Docker must be running). What only one engine does is tested after them, under that engine's name. `cargo test -p axon-postgres-proxy-persistence --test store turso::` runs the Turso half without Docker.

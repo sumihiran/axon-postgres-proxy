@@ -71,7 +71,7 @@ async fn collected(collector: &ContainerAsync<GenericImage>) -> String {
 async fn the_server_exports_metrics_traces_and_logs_over_otlp() {
     axon_postgres_proxy_server::security::tls::install_default_provider();
     let postgres = Postgres::default()
-        .with_tag("18.6")
+        .with_tag("18.7")
         .start()
         .await
         .expect("PostgreSQL starts");

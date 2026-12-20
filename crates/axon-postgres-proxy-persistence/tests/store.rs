@@ -35,7 +35,7 @@ impl Subject {
     /// A PostgreSQL database in a container of its own.
     async fn postgres() -> Self {
         let container = Postgres::default()
-            .with_tag("18.6")
+            .with_tag("18.7")
             .start()
             .await
             .expect("PostgreSQL starts");

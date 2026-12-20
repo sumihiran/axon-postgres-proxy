@@ -14,7 +14,7 @@
 
 services:
   database:
-    image: postgres:18.6
+    image: postgres:18.7
     # Settings as the default parameter group of Amazon RDS for PostgreSQL derives them for
     # an instance of the database's memory (PERF_DATABASE_MEMORY, 2 GB by default) and less
     # than 100 GB of storage: shared_buffers a quarter of memory, effective_cache_size half,

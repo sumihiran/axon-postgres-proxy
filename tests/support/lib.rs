@@ -159,7 +159,7 @@ impl Fixture {
             (None, None)
         } else {
             let postgres = Postgres::default()
-                .with_tag("18.6")
+                .with_tag("18.7")
                 .start()
                 .await
                 .expect("PostgreSQL starts");
@@ -241,7 +241,7 @@ impl Fixture {
              --write-recovery-conf --wal-method stream; do sleep 1; done; \
              chmod 0700 \"$PGDATA\"; exec postgres"
         );
-        let container = GenericImage::new("postgres", "18.6")
+        let container = GenericImage::new("postgres", "18.7")
             .with_exposed_port(5432.tcp())
             .with_wait_for(WaitFor::message_on_stderr(
                 "database system is ready to accept read-only connections",

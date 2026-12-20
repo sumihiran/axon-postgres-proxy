@@ -217,7 +217,7 @@ Two things keep that from accumulating on the host.
   deletes nothing:
 
   ```bash
-  docker run --rm --privileged --pid=host postgres:18.6 nsenter -t 1 -m -u -i -n fstrim -av
+  docker run --rm --privileged --pid=host postgres:18.7 nsenter -t 1 -m -u -i -n fstrim -av
   ```
 
 ## Testing a cluster
