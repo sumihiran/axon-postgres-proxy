@@ -8,7 +8,8 @@
 #
 #   docker build -f docker/Dockerfile --target server -t axon-postgres-proxy:server .
 #       Axon Postgres Proxy alone. It needs AXON_POSTGRES_PROXY_DATABASE_URL; run several against one PostgreSQL
-#       to form a cluster (see docker/cluster/compose.yaml). It serves the web UI too.
+#       to form a cluster (see docker/cluster/compose.yaml). Web UI included. This is the
+#       image that is published; with the command `start-dev` it is a development server.
 #
 #   docker build -f docker/Dockerfile --target ui -t axon-postgres-proxy:ui .
 #       the web UI alone. It forwards to the node named by AXON_POSTGRES_PROXY_UI_UPSTREAM.
@@ -19,7 +20,9 @@ COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p axon-postgres-proxy-server -p axon-postgres-proxy-ui \
-    && cp target/release/axon-postgres-proxy target/release/axon-postgres-proxy-ui /usr/local/bin/
+    && cp target/release/axon-postgres-proxy target/release/axon-postgres-proxy-ui /usr/local/bin/ \
+    # Debug information is most of the binary's size; backtraces still name functions without it.
+    && strip --strip-debug /usr/local/bin/axon-postgres-proxy /usr/local/bin/axon-postgres-proxy-ui
 
 FROM debian:bookworm-slim AS server
 COPY --from=build /usr/local/bin/axon-postgres-proxy /usr/local/bin/axon-postgres-proxy
