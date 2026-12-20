@@ -39,7 +39,8 @@ schedule events, so those two tests are skipped against it.
 
 ## Results
 
-Connector 2026.1.0, run on 2026-12-16, each server as one node:
+Connector 2026.1.0, each server as one node. Axon Server was run on 2026-12-16, the proxy on
+2026-12-20 with PostgreSQL 18.7:
 
 | Test class | Axon Server 2026.1.6 | The proxy |
 | --- | --- | --- |
