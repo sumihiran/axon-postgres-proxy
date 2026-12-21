@@ -510,6 +510,14 @@ fn development(file: Option<PathBuf>) -> Result<Config, Box<dyn Error>> {
     })
 }
 
+/// The allocator of the whole process.
+///
+/// A node allocates on every thread at once, for every event it reads and sends, and the
+/// system's allocator made those threads wait for each other: with it, reads of tagged
+/// events ran out of the node's CPU well before they ran out of the database's.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     axon_postgres_proxy_server::security::tls::install_default_provider();
