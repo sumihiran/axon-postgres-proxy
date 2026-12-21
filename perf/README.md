@@ -6,6 +6,7 @@ A load generator, a monitoring stack around the server under test, and recorded 
 perf/
   compose.yaml          the stack: Prometheus, Grafana
   compose.<target>.yaml the server under test, added to the stack
+  compose.shared.yaml   one budget for Axon Postgres Proxy and PostgreSQL together, laid over its file
   run.sh                runs a profile several times, each on a target started anew
   micro.sh              the same for a machine with Docker Desktop; micro.py sets its runs side by side
   targets/              one file per server that can be tested
@@ -200,7 +201,10 @@ Say these with the numbers wherever they are shown:
   settings.
 - **Equal cores, divided differently.** Axon Server has four cores and 4 GB.
   Axon Postgres Proxy and its database have two cores and 2 GB each, because the database is part of
-  what Axon Postgres Proxy needs.
+  what Axon Postgres Proxy needs. Neither can lend the other what it leaves idle. With
+  `PERF_COMPOSE_EXTRA=perf/compose.shared.yaml` and `PERF_TARGET_SLICE` naming a systemd slice
+  that holds 4 CPUs and 4 GB, the two share one budget instead, as Axon Server's container has
+  it; a report then gives the slice's limits and its CPU as `shared`.
 - **One node.** Neither target replicates anything. An Axon Server cluster
   agrees on every write between its nodes; this measures none of that.
 - **Short scenarios on empty stores.** A minute on a store that starts empty says little

@@ -19,6 +19,12 @@
 #   PERF_QUIET_LOAD       highest one-minute load average to start a run at (default: 1.0)
 #   PERF_OUT              where reports go (default: perf/baselines)
 #   PERF_ONLY             run only the scenarios whose name contains this text
+#   PERF_COMPOSE_EXTRA    more compose files, separated by spaces, laid over the target's, such
+#                         as perf/compose.shared.yaml
+#   PERF_TARGET_SLICE     the systemd slice the target's containers share a budget in, as
+#                         perf/compose.shared.yaml places them: its limits go into the report,
+#                         its CPU time is measured as "shared", and a run fails if a container
+#                         is not in it
 #
 # and the PERF_* variables of the compose files, which say what the target is given.
 set -euo pipefail
@@ -38,6 +44,10 @@ out=${PERF_OUT:-perf/baselines}
 settings=$(mktemp)
 env | grep '^PERF_' >"$settings" || true
 compose=("${docker[@]}" compose --env-file "$settings" -f perf/compose.yaml -f "perf/compose.$target.yaml")
+for extra in ${PERF_COMPOSE_EXTRA:-}; do
+  compose+=(-f "$extra")
+done
+slice=${PERF_TARGET_SLICE:-}
 for file in "perf/compose.$target.yaml" "perf/targets/$target.toml" "perf/profiles/$profile.toml" "$loadtest"; do
   [[ -e $file ]] || { echo "perf/run.sh: $file does not exist" >&2; exit 2; }
 done
@@ -157,6 +167,32 @@ measure_cpu() {
   containers+=(--container-cpu "$name=$(cpu_stat "$container")")
 }
 
+# Has the slice the target's containers share measured, after checking that they are in it.
+measure_slice() {
+  local container group cpus memory
+  for container in "$@"; do
+    group=$(cut -d: -f3 "/proc/$("${docker[@]}" inspect --format '{{.State.Pid}}' "$container")/cgroup")
+    if [[ $group != /$slice/* ]]; then
+      echo "perf/run.sh: $container runs in $group, not in $slice" >&2
+      exit 1
+    fi
+  done
+  cpus=$(cat "/sys/fs/cgroup/$slice/cpuset.cpus.effective")
+  memory=$(cat "/sys/fs/cgroup/$slice/memory.max")
+  [[ $memory == max ]] || memory="$((memory / 1048576)) MiB"
+  labels+=(--label "Shared budget=$* in $slice: CPUs $cpus, memory $memory")
+  containers+=(--container-cpu "shared=cat /sys/fs/cgroup/$slice/cpu.stat")
+}
+
+# How much memory the shared slice took at most, and how often it was held at its limit.
+slice_memory() {
+  local peak events
+  peak=$(cat "/sys/fs/cgroup/$slice/memory.peak" 2>/dev/null || echo unknown)
+  [[ $peak == unknown ]] || peak="$((peak / 1048576)) MiB"
+  events=$(paste -sd ' ' "/sys/fs/cgroup/$slice/memory.events")
+  echo "   $slice: memory at most $peak since it was made; events: $events"
+}
+
 commit=$(git rev-parse --short HEAD)
 [[ -z $(git status --porcelain --untracked-files=no) ]] || commit="$commit with uncommitted changes"
 engine=$("${docker[@]}" version --format '{{.Server.Version}}')
@@ -185,6 +221,9 @@ for run in $(seq 1 "$runs"); do
     labels+=(--label "Database container=$(describe perf-database-1)")
     measure_cpu database perf-database-1
   fi
+  if [[ -n $slice ]]; then
+    measure_slice perf-target-1 perf-database-1
+  fi
 
   log=$(mktemp)
   # Pinned where the system can pin a process (Linux). Elsewhere, as on macOS, it runs where
@@ -199,6 +238,7 @@ for run in $(seq 1 "$runs"); do
     --prometheus http://localhost:9090 --out "$out" ${PERF_ONLY:+--only "$PERF_ONLY"} \
     --before-scenario "$restart_target" --settle-seconds 15 "${labels[@]}" "${containers[@]}" | tee "$log"
   reports+=("$(sed -n 's/^Report written to \(.*\)\.json and \.md$/\1.json/p' "$log")")
+  [[ -z $slice ]] || slice_memory
   rm -f "$log"
 done
 remove_target
