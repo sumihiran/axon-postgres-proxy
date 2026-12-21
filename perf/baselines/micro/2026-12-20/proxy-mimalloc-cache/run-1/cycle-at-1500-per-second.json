@@ -1,0 +1,104 @@
+{
+  "format": 2,
+  "started_at": "2026-12-20T20:22:48.194878758Z",
+  "conditions": {
+    "Database container": "postgres:18.7 (5bf055c7e002), CPUs 2-3, 2147483648 bytes",
+    "Docker": "engine 29.8.1, Docker Desktop",
+    "Harness": "commit f272f31 with uncommitted changes, perf/micro.sh",
+    "Host load": "8.94 (one-minute average when the scenario started)",
+    "Run": "1 of 1, every scenario on a target started anew with empty storage",
+    "Stack settings": "PERF_AXON_POSTGRES_PROXY_DURABILITY=deferred PERF_AXON_POSTGRES_PROXY_IMAGE=axon-postgres-proxy:micro-mimalloc PERF_COMPOSE_EXTRA=perf/compose.experiments.yaml PERF_EXPERIMENT_EVENT_BODIES_MB=512 PERF_EXPERIMENT_READ_PLANS=custom PERF_QUIET_LOAD=999",
+    "Target container": "axon-postgres-proxy:micro-mimalloc (9c9c530341a6), CPUs 0-1, 2147483648 bytes"
+  },
+  "target": {
+    "name": "axon-postgres-proxy",
+    "description": "axon-postgres-proxy:server, single node, PostgreSQL 18.7 in a separate container, default settings",
+    "version": "0.1.0-alpha.1",
+    "nodes": 1
+  },
+  "environment": {
+    "os": "linux",
+    "architecture": "aarch64",
+    "logical_cpus": 14,
+    "cpu_model": "unknown",
+    "memory_mib": 16221,
+    "kernel": "7.0.14-linuxkit",
+    "allowed_cpus": "4-7",
+    "worker_threads": 4,
+    "load_generator": "axon-postgres-proxy-loadtest 0.1.0-alpha.1"
+  },
+  "profile": {
+    "name": "dcb-micro",
+    "warmup_seconds": 30,
+    "measure_seconds": 30
+  },
+  "scenarios": [
+    {
+      "scenario": {
+        "name": "cycle-at-1500-per-second",
+        "kind": "tagged-append",
+        "writers": 16,
+        "rate": 1500.0,
+        "entities": 5000,
+        "history": 50,
+        "steps": "cycle",
+        "payload_bytes": 512
+      },
+      "operations": [
+        {
+          "operation": "append",
+          "count": 45000,
+          "per_second": 1500.0,
+          "units": 45000,
+          "units_per_second": 1500.0,
+          "errors": {},
+          "latency_ms": {
+            "mean": 0.2144076000000004,
+            "p50": 0.182,
+            "p90": 0.249,
+            "p99": 0.524,
+            "p999": 6.635,
+            "max": 11.991
+          }
+        },
+        {
+          "operation": "cycle",
+          "count": 45000,
+          "per_second": 1500.0,
+          "units": 45000,
+          "units_per_second": 1500.0,
+          "errors": {},
+          "latency_ms": {
+            "mean": 0.7104521777777769,
+            "p50": 0.629,
+            "p90": 0.801,
+            "p99": 1.537,
+            "p999": 12.607,
+            "max": 22.575
+          }
+        },
+        {
+          "operation": "source",
+          "count": 44999,
+          "per_second": 1499.9666666666667,
+          "units": 2834968,
+          "units_per_second": 94498.93333333333,
+          "errors": {},
+          "latency_ms": {
+            "mean": 0.32291648703304543,
+            "p50": 0.277,
+            "p90": 0.372,
+            "p99": 0.652,
+            "p999": 9.463,
+            "max": 21.807
+          }
+        }
+      ],
+      "resources": {
+        "database container CPU (cores, avg)": 0.38482268552832244,
+        "load generator CPU (cores, avg)": 0.2600015925747549,
+        "target container CPU (cores, avg)": 0.48211872498839015
+      }
+    }
+  ]
+}

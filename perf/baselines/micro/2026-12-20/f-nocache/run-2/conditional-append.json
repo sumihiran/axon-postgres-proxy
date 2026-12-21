@@ -1,0 +1,72 @@
+{
+  "format": 2,
+  "started_at": "2026-12-20T21:20:52.312670463Z",
+  "conditions": {
+    "Database container": "postgres:18.7 (5bf055c7e002), CPUs 2-3, 2147483648 bytes",
+    "Docker": "engine 29.8.1, Docker Desktop",
+    "Harness": "commit f272f31 with uncommitted changes, perf/micro.sh",
+    "Host load": "10.54 (one-minute average when the scenario started)",
+    "Run": "2 of 2, every scenario on a target started anew with empty storage",
+    "Stack settings": "PERF_AXON_POSTGRES_PROXY_DURABILITY=deferred PERF_AXON_POSTGRES_PROXY_EVENT_CACHE_MB=0 PERF_AXON_POSTGRES_PROXY_IMAGE=axon-postgres-proxy:read-speed PERF_QUIET_LOAD=999",
+    "Target container": "axon-postgres-proxy:read-speed (d15443f91e61), CPUs 0-1, 2147483648 bytes"
+  },
+  "target": {
+    "name": "axon-postgres-proxy",
+    "description": "axon-postgres-proxy:server, single node, PostgreSQL 18.7 in a separate container, default settings",
+    "version": "0.1.0-alpha.1",
+    "nodes": 1
+  },
+  "environment": {
+    "os": "linux",
+    "architecture": "aarch64",
+    "logical_cpus": 14,
+    "cpu_model": "unknown",
+    "memory_mib": 16221,
+    "kernel": "7.0.14-linuxkit",
+    "allowed_cpus": "4-7",
+    "worker_threads": 4,
+    "load_generator": "axon-postgres-proxy-loadtest 0.1.0-alpha.1"
+  },
+  "profile": {
+    "name": "dcb-micro-quick",
+    "warmup_seconds": 10,
+    "measure_seconds": 20
+  },
+  "scenarios": [
+    {
+      "scenario": {
+        "name": "conditional-append",
+        "kind": "tagged-append",
+        "writers": 16,
+        "rate": null,
+        "entities": 5000,
+        "history": 0,
+        "steps": "append",
+        "payload_bytes": 512
+      },
+      "operations": [
+        {
+          "operation": "append",
+          "count": 479676,
+          "per_second": 23983.8,
+          "units": 479676,
+          "units_per_second": 23983.8,
+          "errors": {},
+          "latency_ms": {
+            "mean": 0.6638008384826452,
+            "p50": 0.596,
+            "p90": 0.873,
+            "p99": 1.736,
+            "p999": 7.719,
+            "max": 25.695
+          }
+        }
+      ],
+      "resources": {
+        "database container CPU (cores, avg)": 1.10267255579739,
+        "load generator CPU (cores, avg)": 1.4209708082388353,
+        "target container CPU (cores, avg)": 1.5140585908650552
+      }
+    }
+  ]
+}

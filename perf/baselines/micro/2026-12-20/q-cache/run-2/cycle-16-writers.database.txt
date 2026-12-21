@@ -1,0 +1,12 @@
+ xact_commit | tup_returned | tup_fetched | tup_inserted | blks_read | blks_hit 
+-------------+--------------+-------------+--------------+-----------+----------
+      284808 |     13116692 |     7209359 |       859708 |       418 | 13479818
+(1 row)
+
+  relname   |  size  |  rows  
+------------+--------+--------
+ dcb_events | 363 MB | 345377
+ dcb_tags   | 51 MB  | 348761
+(2 rows)
+
+ERROR:  pg_stat_statements must be loaded via "shared_preload_libraries"

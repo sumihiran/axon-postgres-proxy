@@ -1,0 +1,70 @@
+{
+  "format": 2,
+  "started_at": "2026-12-20T21:22:27.519462007Z",
+  "conditions": {
+    "Docker": "engine 29.8.1, Docker Desktop",
+    "Harness": "commit f272f31 with uncommitted changes, perf/micro.sh",
+    "Host load": "10.84 (one-minute average when the scenario started)",
+    "Run": "2 of 2, every scenario on a target started anew with empty storage",
+    "Stack settings": "PERF_AXON_POSTGRES_PROXY_DURABILITY=deferred PERF_AXON_POSTGRES_PROXY_EVENT_CACHE_MB= PERF_AXON_POSTGRES_PROXY_IMAGE=axon-postgres-proxy:micro-base PERF_QUIET_LOAD=999",
+    "Target container": "axon-postgres-proxy:micro-base (9ee43e78a9d1), CPUs 0-1, 2147483648 bytes"
+  },
+  "target": {
+    "name": "axon-postgres-proxy",
+    "description": "axon-postgres-proxy:server, single node, PostgreSQL 18.7 in a separate container, default settings",
+    "version": "0.1.0-alpha.1",
+    "nodes": 1
+  },
+  "environment": {
+    "os": "linux",
+    "architecture": "aarch64",
+    "logical_cpus": 14,
+    "cpu_model": "unknown",
+    "memory_mib": 16221,
+    "kernel": "7.0.14-linuxkit",
+    "allowed_cpus": "4-7",
+    "worker_threads": 4,
+    "load_generator": "axon-postgres-proxy-loadtest 0.1.0-alpha.1"
+  },
+  "profile": {
+    "name": "dcb-micro-quick",
+    "warmup_seconds": 10,
+    "measure_seconds": 20
+  },
+  "scenarios": [
+    {
+      "scenario": {
+        "name": "source-10-events",
+        "kind": "tagged-append",
+        "writers": 16,
+        "rate": null,
+        "entities": 5000,
+        "history": 10,
+        "steps": "source",
+        "payload_bytes": 512
+      },
+      "operations": [
+        {
+          "operation": "source",
+          "count": 411366,
+          "per_second": 20568.3,
+          "units": 4113660,
+          "units_per_second": 205683.0,
+          "errors": {},
+          "latency_ms": {
+            "mean": 0.7749796531555844,
+            "p50": 0.737,
+            "p90": 1.016,
+            "p99": 1.469,
+            "p999": 3.793,
+            "max": 19.567
+          }
+        }
+      ],
+      "resources": {
+        "load generator CPU (cores, avg)": 1.3136314206220199,
+        "target container CPU (cores, avg)": 1.8690119566118415
+      }
+    }
+  ]
+}

@@ -37,6 +37,26 @@ proxy and the same for PostgreSQL. No errors; the runs agree within 8.1%.
 One batch of 100 events took 1.1–2.4 s in every run, while p99 stayed at 22 ms. The report
 gives the setup, every scenario, and what could skew the figures.
 
+[Tagged reads with memory for event bodies, on AWS](reports/2026-12-21-tagged-reads-aws.md),
+21 December 2026: the `dcb-micro` profile, 3 runs of each variant on one AWS `c6id.4xlarge`,
+`0.1.0-alpha.1` against the build with mimalloc and memory for event bodies. No errors; runs of
+one variant agree within 3.9%.
+
+| Median, operations/s | `0.1.0-alpha.1` | With mimalloc and the memory | Change |
+| --- | ---: | ---: | ---: |
+| Tagged reads, 10 events | 12,088 | 14,028 | +16% |
+| Tagged reads, 50 events | 4,537 | 8,760 | +93% |
+| Tagged reads, 200 events | 1,278 | 3,617 | +183% |
+| Conditional appends | 18,959 | 20,333 | +7% |
+| Read-and-append cycles, 16 writers | 2,234 | 3,539 | +58% |
+
+With the memory off or too small to hold what is read, the build is within 4% of `0.1.0-alpha.1`
+on longer reads and cycles. The limit on reads moved from PostgreSQL's CPU to the proxy's.
+
+[Tagged reads, and what made them faster](reports/2026-12-20-tagged-reads.md), 20 December 2026:
+where a tagged read's time goes and which remedies were tried, measured with the `dcb-micro`
+profiles on a laptop. Its sizes are provisional; the report above measured them on a quiet machine.
+
 ## Running a baseline
 
 ```bash

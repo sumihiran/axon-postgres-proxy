@@ -1,0 +1,88 @@
+HTTP/1.0 200 OK
+content-type: text/plain; version=0.0.4; charset=utf-8
+content-length: 6733
+date: Sun, 20 Dec 2026 19:52:26 GMT
+
+# HELP axon_postgres_proxy_events_appended_total Number of events appended since start
+# TYPE axon_postgres_proxy_events_appended_total counter
+axon_postgres_proxy_events_appended_total{node="axon-postgres-proxy",context="loadtest"} 863893
+
+# HELP axon_postgres_proxy_leader_elections_total Terms as leader of a replication group this node began
+# TYPE axon_postgres_proxy_leader_elections_total counter
+axon_postgres_proxy_leader_elections_total{node="axon-postgres-proxy"} 3
+
+# HELP axon_postgres_proxy_change_subscription_interruptions_total Times this node lost its subscription to changes made on other nodes
+# TYPE axon_postgres_proxy_change_subscription_interruptions_total counter
+axon_postgres_proxy_change_subscription_interruptions_total{node="axon-postgres-proxy"} 0
+
+# HELP axon_postgres_proxy_rpc_server_calls_total gRPC calls answered, by service, method, and status
+# TYPE axon_postgres_proxy_rpc_server_calls_total counter
+axon_postgres_proxy_rpc_server_calls_total{node="axon-postgres-proxy",service="io.axoniq.axonserver.grpc.event.dcb.DcbEventStore",method="Append",status="OK"} 863893
+axon_postgres_proxy_rpc_server_calls_total{node="axon-postgres-proxy",service="io.axoniq.axonserver.grpc.event.dcb.DcbEventStore",method="Source",status="OK"} 5000
+
+# HELP axon_postgres_proxy_leader_handovers_total Replication groups this node handed over to nodes that led fewer
+# TYPE axon_postgres_proxy_leader_handovers_total counter
+axon_postgres_proxy_leader_handovers_total{node="axon-postgres-proxy"} 0
+
+# HELP axon_postgres_proxy_leader_losses_total Terms as leader of a replication group this node lost rather than gave up
+# TYPE axon_postgres_proxy_leader_losses_total counter
+axon_postgres_proxy_leader_losses_total{node="axon-postgres-proxy"} 0
+
+# HELP axon_postgres_proxy_events_source_requests_total Number of source requests served since start
+# TYPE axon_postgres_proxy_events_source_requests_total counter
+axon_postgres_proxy_events_source_requests_total{node="axon-postgres-proxy",context="loadtest"} 5000
+
+# HELP axon_postgres_proxy_events_source_active Number of active source requests
+# TYPE axon_postgres_proxy_events_source_active gauge
+axon_postgres_proxy_events_source_active{node="axon-postgres-proxy",context="loadtest"} 0
+
+# HELP axon_postgres_proxy_context_events Events stored in the context
+# TYPE axon_postgres_proxy_context_events gauge
+axon_postgres_proxy_context_events{node="axon-postgres-proxy",context="default"} 0
+axon_postgres_proxy_context_events{node="axon-postgres-proxy",context="_admin"} 0
+axon_postgres_proxy_context_events{node="axon-postgres-proxy",context="loadtest"} 863893
+
+# HELP axon_postgres_proxy_context_snapshots Snapshots stored in the context
+# TYPE axon_postgres_proxy_context_snapshots gauge
+axon_postgres_proxy_context_snapshots{node="axon-postgres-proxy",context="loadtest"} 0
+axon_postgres_proxy_context_snapshots{node="axon-postgres-proxy",context="_admin"} 0
+axon_postgres_proxy_context_snapshots{node="axon-postgres-proxy",context="default"} 0
+
+# HELP axon_postgres_proxy_contexts_led Contexts this node leads
+# TYPE axon_postgres_proxy_contexts_led gauge
+axon_postgres_proxy_contexts_led{node="axon-postgres-proxy"} 3
+
+# HELP axon_postgres_proxy_events_append_active Number of active append event requests
+# TYPE axon_postgres_proxy_events_append_active gauge
+axon_postgres_proxy_events_append_active{node="axon-postgres-proxy",context="loadtest"} 0
+
+# HELP axon_postgres_proxy_database_pool_connections This node's database connections, by state
+# TYPE axon_postgres_proxy_database_pool_connections gauge
+axon_postgres_proxy_database_pool_connections{node="axon-postgres-proxy",state="idle"} 18
+axon_postgres_proxy_database_pool_connections{node="axon-postgres-proxy",state="in_use"} 2
+
+# HELP axon_postgres_proxy_groups_led Replication groups this node leads
+# TYPE axon_postgres_proxy_groups_led gauge
+axon_postgres_proxy_groups_led{node="axon-postgres-proxy"} 3
+
+# HELP axon_postgres_proxy_events_append_duration_seconds Duration of append event requests
+# TYPE axon_postgres_proxy_events_append_duration_seconds summary
+axon_postgres_proxy_events_append_duration_seconds{node="axon-postgres-proxy",context="loadtest",quantile="0.5"} 0.0003113166389941665
+axon_postgres_proxy_events_append_duration_seconds{node="axon-postgres-proxy",context="loadtest",quantile="0.95"} 0.0004706009652640282
+axon_postgres_proxy_events_append_duration_seconds{node="axon-postgres-proxy",context="loadtest",quantile="0.99"} 0.0004706009652640282
+axon_postgres_proxy_events_append_duration_seconds_sum{node="axon-postgres-proxy",context="loadtest"} 350.4000145209991
+axon_postgres_proxy_events_append_duration_seconds_count{node="axon-postgres-proxy",context="loadtest"} 863893
+
+# HELP axon_postgres_proxy_rpc_server_duration_seconds Time from receiving a gRPC call to starting its response
+# TYPE axon_postgres_proxy_rpc_server_duration_seconds summary
+axon_postgres_proxy_rpc_server_duration_seconds{node="axon-postgres-proxy",service="io.axoniq.axonserver.grpc.event.dcb.DcbEventStore",method="Source",quantile="0.5"} 0.0001451271890074946
+axon_postgres_proxy_rpc_server_duration_seconds{node="axon-postgres-proxy",service="io.axoniq.axonserver.grpc.event.dcb.DcbEventStore",method="Source",quantile="0.95"} 0.00021230215614320808
+axon_postgres_proxy_rpc_server_duration_seconds{node="axon-postgres-proxy",service="io.axoniq.axonserver.grpc.event.dcb.DcbEventStore",method="Source",quantile="0.99"} 0.00021230215614320808
+axon_postgres_proxy_rpc_server_duration_seconds_sum{node="axon-postgres-proxy",service="io.axoniq.axonserver.grpc.event.dcb.DcbEventStore",method="Source"} 0.47203348700000014
+axon_postgres_proxy_rpc_server_duration_seconds_count{node="axon-postgres-proxy",service="io.axoniq.axonserver.grpc.event.dcb.DcbEventStore",method="Source"} 5000
+axon_postgres_proxy_rpc_server_duration_seconds{node="axon-postgres-proxy",service="io.axoniq.axonserver.grpc.event.dcb.DcbEventStore",method="Append",quantile="0.5"} 0.000318305153902666
+axon_postgres_proxy_rpc_server_duration_seconds{node="axon-postgres-proxy",service="io.axoniq.axonserver.grpc.event.dcb.DcbEventStore",method="Append",quantile="0.95"} 0.0004794360548665274
+axon_postgres_proxy_rpc_server_duration_seconds{node="axon-postgres-proxy",service="io.axoniq.axonserver.grpc.event.dcb.DcbEventStore",method="Append",quantile="0.99"} 0.0004794360548665274
+axon_postgres_proxy_rpc_server_duration_seconds_sum{node="axon-postgres-proxy",service="io.axoniq.axonserver.grpc.event.dcb.DcbEventStore",method="Append"} 361.85405226998716
+axon_postgres_proxy_rpc_server_duration_seconds_count{node="axon-postgres-proxy",service="io.axoniq.axonserver.grpc.event.dcb.DcbEventStore",method="Append"} 863893
+
