@@ -13,7 +13,7 @@ It serves:
 - event processor administration
 
 > [!IMPORTANT]
-> Commands and queries are out of scope. The proxy handles events only.
+> Commands and queries are out of scope.
 
 The proxy can run as a cluster of nodes that share one PostgreSQL database. Clustering is
 experimental.
@@ -95,23 +95,19 @@ Without them, the first command fails with `UNIMPLEMENTED`.
 
 ## Performance
 
-One node of the proxy and its PostgreSQL, with 2 CPUs and 2 GB each, on an AWS `c6id.4xlarge`
-(the `baseline` profile, median of 3 runs, no errors):
+One node, with 2 CPUs and 2 GB each for the proxy and PostgreSQL. 16 writers, 512-byte events,
+median of 3 runs.
 
 | | Median | p99 |
 | --- | ---: | ---: |
-| Appends/s, 1 writer | 715 | 1.53 ms |
-| Appends/s, 64 writers | 27,782 | 3.44 ms |
-| Events/s, batches of 100 | 101,947 | 21.98 ms per batch |
-| Catch-up events/s, 4 subscribers | 435,200 | 13.28 ms per 1,000 |
-| Live delivery at 2,000 events/s | — | 0.88 ms |
+| Tagged reads/s, 10 events each | 14,028 | 1.74 ms |
+| Tagged reads/s, 50 events each | 8,760 | 2.64 ms |
+| Tagged reads/s, 200 events each | 3,617 | 6.36 ms |
+| Conditional appends/s | 20,333 | 1.38 ms |
+| Read-and-append cycles/s | 3,539 | 11.12 ms |
 
-These figures make appends look slower than they are. The load generator of the time added a
-millisecond or more to most operations. That is fixed, and new figures will replace these.
-
-The [report](perf/reports/2026-12-17-baseline-postgres.md) gives the setup, every scenario, and
-what could skew the figures. The performance tests, and how to run them, are in
-[`perf/README.md`](perf/README.md).
+The [report](perf/reports/2026-12-21-tagged-reads-aws.md) has the setup and the limits of these
+figures. [`perf/README.md`](perf/README.md) says how to run the tests.
 
 ## Tests
 

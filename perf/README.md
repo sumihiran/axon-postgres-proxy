@@ -21,41 +21,18 @@ perf/
 
 ## Latest results
 
-[Axon Postgres Proxy on PostgreSQL](reports/2026-12-17-baseline-postgres.md), 17 December
-2026: the `baseline` profile, 3 runs on one AWS `c6id.4xlarge`, with 2 CPUs and 2 GB for the
-proxy and the same for PostgreSQL. No errors; the runs agree within 8.1%.
+[Tagged reads and conditional appends](reports/2026-12-21-tagged-reads-aws.md), 21 December 2026:
+the `dcb-micro` profile, 2 CPUs and 2 GB each for the proxy and PostgreSQL, median of 3 runs.
 
 | | Median | p99 |
 | --- | ---: | ---: |
-| Appends/s, 1 writer | 715 | 1.53 ms |
-| Appends/s, 64 writers | 27,782 | 3.44 ms |
-| Events/s, batches of 100 | 101,947 | 21.98 ms per batch |
-| Event-sourcing cycles/s, 200-event history | 613 | 44.29 ms |
-| Catch-up events/s, 4 subscribers | 435,200 | 13.28 ms per 1,000 |
-| Live delivery at 2,000 events/s | — | 0.88 ms |
+| Tagged reads/s, 10 events each | 14,028 | 1.74 ms |
+| Tagged reads/s, 50 events each | 8,760 | 2.64 ms |
+| Tagged reads/s, 200 events each | 3,617 | 6.36 ms |
+| Conditional appends/s | 20,333 | 1.38 ms |
+| Read-and-append cycles/s | 3,539 | 11.12 ms |
 
-One batch of 100 events took 1.1–2.4 s in every run, while p99 stayed at 22 ms. The report
-gives the setup, every scenario, and what could skew the figures.
-
-[Tagged reads with memory for event bodies, on AWS](reports/2026-12-21-tagged-reads-aws.md),
-21 December 2026: the `dcb-micro` profile, 3 runs of each variant on one AWS `c6id.4xlarge`,
-`0.1.0-alpha.1` against the build with mimalloc and memory for event bodies. No errors; runs of
-one variant agree within 3.9%.
-
-| Median, operations/s | `0.1.0-alpha.1` | With mimalloc and the memory | Change |
-| --- | ---: | ---: | ---: |
-| Tagged reads, 10 events | 12,088 | 14,028 | +16% |
-| Tagged reads, 50 events | 4,537 | 8,760 | +93% |
-| Tagged reads, 200 events | 1,278 | 3,617 | +183% |
-| Conditional appends | 18,959 | 20,333 | +7% |
-| Read-and-append cycles, 16 writers | 2,234 | 3,539 | +58% |
-
-With the memory off or too small to hold what is read, the build is within 4% of `0.1.0-alpha.1`
-on longer reads and cycles. The limit on reads moved from PostgreSQL's CPU to the proxy's.
-
-[Tagged reads, and what made them faster](reports/2026-12-20-tagged-reads.md), 20 December 2026:
-where a tagged read's time goes and which remedies were tried, measured with the `dcb-micro`
-profiles on a laptop. Its sizes are provisional; the report above measured them on a quiet machine.
+Earlier reports are in [`reports/`](reports).
 
 ## Running a baseline
 
@@ -111,29 +88,6 @@ Axon Server.
 
 A run of the baseline profile takes about half an hour. Run `perf/run.sh <target> smoke 1`
 first after any change to the stack; it takes a few minutes and its numbers mean nothing.
-
-### On a machine with Docker Desktop
-
-`run.sh` runs the load generator on the host and pins it with `taskset`. Where the target runs
-in Docker's virtual machine, as on a Mac, the host reaches it through port forwarding and can't
-be pinned. `micro.sh` runs the load generator in a container beside the target instead:
-
-```bash
-docker build -f perf/loadtest/Dockerfile -t axon-postgres-proxy-loadtest .
-docker build -f docker/Dockerfile --target server -t axon-postgres-proxy:server .
-PERF_AXON_POSTGRES_PROXY_DURABILITY=deferred perf/micro.sh axon-postgres-proxy dcb-micro 3
-PERF_LABEL=no-cache PERF_AXON_POSTGRES_PROXY_EVENT_CACHE_MB=0 perf/micro.sh axon-postgres-proxy dcb-micro 3
-python3 -I perf/micro.py perf/baselines/micro/no-cache perf/baselines/micro/axon-postgres-proxy
-```
-
-Each scenario's report goes to `perf/baselines/micro/<label>/run-<n>/`, with the proxy's metrics
-and the database's statistics beside it. `micro.py` gives the median of each label and its
-difference from the first. Monitoring isn't started. A laptop is noisy: runs of one image have
-differed by 20 to 50% here, so run the labels in turn and several times, and take magnitudes from
-a quiet machine. For the `axonserver` target, set `PERF_OUT` to a folder outside the repository.
-
-`perf/compose.statements.yaml`, given in `PERF_COMPOSE_EXTRA`, has PostgreSQL count its
-statements (`pg_stat_statements`); `micro.sh` then saves the costliest beside each report.
 
 Only one target can be up at a time, because both use port 8124 for gRPC (HTTP is on 8024 for Axon Server, 9024 for Axon Postgres Proxy). To look at a
 target by hand, bring the stack up with its file and run the load generator yourself:
