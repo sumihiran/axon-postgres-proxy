@@ -1,0 +1,341 @@
+{
+  "format": 2,
+  "started_at": "2026-12-21T16:36:05.027785292Z",
+  "conditions": {
+    "Database container": "postgres:18.7 (d476eb14946f), pinned to CPUs 1,9,2,10, limited to 4 CPUs and 4096 MiB",
+    "Docker": "engine 29.1.3, storage overlay2 on /mnt/perf/docker",
+    "Harness": "commit a767370 with uncommitted changes",
+    "Run": "2 of 3, every scenario on a target started anew with empty storage",
+    "Shared budget": "perf-target-1 perf-database-1 in perf_target.slice: CPUs 1-2,9-10, memory 4096 MiB",
+    "Stack settings": "PERF_AXON_POSTGRES_PROXY_DURABILITY=deferred PERF_AXON_POSTGRES_PROXY_EVENT_CACHE_MB=0 PERF_AXON_POSTGRES_PROXY_IMAGE=ghcr.io/sumihiran/axon-postgres-proxy:0.1.0-alpha.2@sha256:5949491aef09078b1498dbec8524bcf79d48989189fe38ab9d6ac8679832e534 PERF_COMPOSE_EXTRA=perf/compose.shared.yaml PERF_DATABASE_CPUSET=2,10 PERF_LOADTEST_CPUSET=3,11,4,12 PERF_MONITOR_CPUSET=5,13 PERF_TARGET_CPUSET=1,9 PERF_TARGET_SLICE=perf_target.slice",
+    "Target container": "ghcr.io/sumihiran/axon-postgres-proxy:0.1.0-alpha.2@sha256:5949491aef09078b1498dbec8524bcf79d48989189fe38ab9d6ac8679832e534 (2b927ccb509c), pinned to CPUs 1,9,2,10, limited to 4 CPUs and 4096 MiB"
+  },
+  "target": {
+    "name": "axon-postgres-proxy",
+    "description": "axon-postgres-proxy:server, single node, PostgreSQL 18.7 in a separate container, default settings",
+    "version": "0.1.0-alpha.2",
+    "nodes": 1
+  },
+  "environment": {
+    "os": "linux",
+    "architecture": "x86_64",
+    "logical_cpus": 16,
+    "cpu_model": "Intel(R) Xeon(R) CPU @ 2.60GHz",
+    "memory_mib": 64293,
+    "kernel": "7.0.0-1021-gcp",
+    "allowed_cpus": "3-4,11-12",
+    "worker_threads": 4,
+    "load_generator": "axon-postgres-proxy-loadtest 0.1.0-alpha.2"
+  },
+  "profile": {
+    "name": "dcb-micro",
+    "warmup_seconds": 30,
+    "measure_seconds": 30
+  },
+  "scenarios": [
+    {
+      "scenario": {
+        "name": "source-10-events",
+        "kind": "tagged-append",
+        "writers": 16,
+        "rate": null,
+        "entities": 5000,
+        "history": 10,
+        "steps": "source",
+        "payload_bytes": 512
+      },
+      "operations": [
+        {
+          "operation": "source",
+          "count": 337278,
+          "per_second": 11242.6,
+          "units": 3372780,
+          "units_per_second": 112426.0,
+          "errors": {},
+          "latency_ms": {
+            "mean": 1.4188577909024602,
+            "p50": 1.365,
+            "p90": 1.853,
+            "p99": 2.613,
+            "p999": 3.765,
+            "max": 6.807
+          }
+        }
+      ],
+      "resources": {
+        "axon-postgres-proxy connections in use (max)": 12.0,
+        "database commits (per s, avg)": 11172.862068965516,
+        "database container CPU (cores, avg)": 1.8663500459232034,
+        "database rows read (per s, avg)": 243239.8275862069,
+        "database size (MiB, max)": 56.825865745544434,
+        "load generator CPU (cores, avg)": 1.1439762899664805,
+        "shared container CPU (cores, avg)": 3.8564966510910352,
+        "target container CPU (cores, avg)": 1.9878604937225899
+      }
+    },
+    {
+      "scenario": {
+        "name": "source-50-events",
+        "kind": "tagged-append",
+        "writers": 16,
+        "rate": null,
+        "entities": 5000,
+        "history": 50,
+        "steps": "source",
+        "payload_bytes": 512
+      },
+      "operations": [
+        {
+          "operation": "source",
+          "count": 158356,
+          "per_second": 5278.533333333334,
+          "units": 7917800,
+          "units_per_second": 263926.6666666667,
+          "errors": {},
+          "latency_ms": {
+            "mean": 3.0270516178736457,
+            "p50": 2.907,
+            "p90": 4.051,
+            "p99": 5.383,
+            "p999": 6.747,
+            "max": 10.039
+          }
+        }
+      ],
+      "resources": {
+        "axon-postgres-proxy connections in use (max)": 12.0,
+        "database commits (per s, avg)": 5309.241379310345,
+        "database container CPU (cores, avg)": 2.373564975966708,
+        "database rows read (per s, avg)": 552073.6206896552,
+        "database size (MiB, max)": 248.20086574554443,
+        "load generator CPU (cores, avg)": 0.7424593743306931,
+        "shared container CPU (cores, avg)": 3.848715047909832,
+        "target container CPU (cores, avg)": 1.473130100641783
+      }
+    },
+    {
+      "scenario": {
+        "name": "source-200-events",
+        "kind": "tagged-append",
+        "writers": 16,
+        "rate": null,
+        "entities": 1000,
+        "history": 200,
+        "steps": "source",
+        "payload_bytes": 512
+      },
+      "operations": [
+        {
+          "operation": "source",
+          "count": 55383,
+          "per_second": 1846.1,
+          "units": 11076600,
+          "units_per_second": 369220.0,
+          "errors": {},
+          "latency_ms": {
+            "mean": 8.662378870772612,
+            "p50": 8.311,
+            "p90": 11.719,
+            "p99": 15.399,
+            "p999": 18.943,
+            "max": 24.591
+          }
+        }
+      ],
+      "resources": {
+        "axon-postgres-proxy connections in use (max)": 12.0,
+        "database commits (per s, avg)": 1893.4827586206895,
+        "database container CPU (cores, avg)": 2.646409083819598,
+        "database rows read (per s, avg)": 756125.0,
+        "database size (MiB, max)": 202.27899074554443,
+        "load generator CPU (cores, avg)": 0.4897711309140682,
+        "shared container CPU (cores, avg)": 3.8938554783506785,
+        "target container CPU (cores, avg)": 1.245935903000782
+      }
+    },
+    {
+      "scenario": {
+        "name": "conditional-append",
+        "kind": "tagged-append",
+        "writers": 16,
+        "rate": null,
+        "entities": 5000,
+        "history": 0,
+        "steps": "append",
+        "payload_bytes": 512
+      },
+      "operations": [
+        {
+          "operation": "append",
+          "count": 450250,
+          "per_second": 15008.333333333334,
+          "units": 450250,
+          "units_per_second": 15008.333333333334,
+          "errors": {},
+          "latency_ms": {
+            "mean": 1.06189260410883,
+            "p50": 1.033,
+            "p90": 1.3,
+            "p99": 1.671,
+            "p999": 2.179,
+            "max": 4.355
+          }
+        }
+      ],
+      "resources": {
+        "axon-postgres-proxy connections in use (max)": 9.0,
+        "database commits (per s, avg)": 4051.137931034483,
+        "database container CPU (cores, avg)": 1.137476554265013,
+        "database rows read (per s, avg)": 11701.620689655172,
+        "database size (MiB, max)": 843.8571157455444,
+        "load generator CPU (cores, avg)": 1.2031448331171708,
+        "shared container CPU (cores, avg)": 2.82773540511265,
+        "target container CPU (cores, avg)": 1.6889633959759558
+      }
+    },
+    {
+      "scenario": {
+        "name": "cycle-at-1500-per-second",
+        "kind": "tagged-append",
+        "writers": 16,
+        "rate": 1500.0,
+        "entities": 5000,
+        "history": 50,
+        "steps": "cycle",
+        "payload_bytes": 512
+      },
+      "operations": [
+        {
+          "operation": "append",
+          "count": 45000,
+          "per_second": 1500.0,
+          "units": 45000,
+          "units_per_second": 1500.0,
+          "errors": {},
+          "latency_ms": {
+            "mean": 0.5705616222222223,
+            "p50": 0.524,
+            "p90": 0.702,
+            "p99": 1.285,
+            "p999": 2.339,
+            "max": 3.795
+          }
+        },
+        {
+          "operation": "cycle",
+          "count": 45000,
+          "per_second": 1500.0,
+          "units": 45000,
+          "units_per_second": 1500.0,
+          "errors": {},
+          "latency_ms": {
+            "mean": 1.6472981111111105,
+            "p50": 1.586,
+            "p90": 1.884,
+            "p99": 2.879,
+            "p999": 4.351,
+            "max": 6.959
+          }
+        },
+        {
+          "operation": "source",
+          "count": 45000,
+          "per_second": 1500.0,
+          "units": 2835026,
+          "units_per_second": 94500.86666666667,
+          "errors": {},
+          "latency_ms": {
+            "mean": 0.9869637333333336,
+            "p50": 0.959,
+            "p90": 1.131,
+            "p99": 1.723,
+            "p999": 2.623,
+            "max": 4.743
+          }
+        }
+      ],
+      "resources": {
+        "axon-postgres-proxy connections in use (max)": 7.0,
+        "database commits (per s, avg)": 4534.793103448275,
+        "database container CPU (cores, avg)": 1.4401641947320523,
+        "database rows read (per s, avg)": 200902.24137931035,
+        "database size (MiB, max)": 336.56024074554443,
+        "load generator CPU (cores, avg)": 0.4088304822926405,
+        "shared container CPU (cores, avg)": 2.494637016537083,
+        "target container CPU (cores, avg)": 1.0531847675324737
+      }
+    },
+    {
+      "scenario": {
+        "name": "cycle-16-writers",
+        "kind": "tagged-append",
+        "writers": 16,
+        "rate": null,
+        "entities": 5000,
+        "history": 50,
+        "steps": "cycle",
+        "payload_bytes": 512
+      },
+      "operations": [
+        {
+          "operation": "append",
+          "count": 85343,
+          "per_second": 2844.766666666667,
+          "units": 85343,
+          "units_per_second": 2844.766666666667,
+          "errors": {},
+          "latency_ms": {
+            "mean": 2.4431044373879596,
+            "p50": 2.373,
+            "p90": 3.639,
+            "p99": 4.707,
+            "p999": 5.691,
+            "max": 8.359
+          }
+        },
+        {
+          "operation": "cycle",
+          "count": 85343,
+          "per_second": 2844.766666666667,
+          "units": 85343,
+          "units_per_second": 2844.766666666667,
+          "errors": {},
+          "latency_ms": {
+            "mean": 5.621974608345165,
+            "p50": 5.451,
+            "p90": 7.759,
+            "p99": 10.071,
+            "p999": 12.319,
+            "max": 16.479
+          }
+        },
+        {
+          "operation": "source",
+          "count": 85346,
+          "per_second": 2844.866666666667,
+          "units": 6654455,
+          "units_per_second": 221815.16666666666,
+          "errors": {},
+          "latency_ms": {
+            "mean": 3.170726782743187,
+            "p50": 3.009,
+            "p90": 4.951,
+            "p99": 7.067,
+            "p999": 9.159,
+            "max": 12.927
+          }
+        }
+      ],
+      "resources": {
+        "axon-postgres-proxy connections in use (max)": 17.0,
+        "database commits (per s, avg)": 4430.862068965517,
+        "database container CPU (cores, avg)": 2.3980987076266356,
+        "database rows read (per s, avg)": 460173.1379310345,
+        "database size (MiB, max)": 422.48992824554443,
+        "load generator CPU (cores, avg)": 0.7906121737357683,
+        "shared container CPU (cores, avg)": 3.8333732156873426,
+        "target container CPU (cores, avg)": 1.4330801706163756
+      }
+    }
+  ]
+}

@@ -95,18 +95,21 @@ Without them, the first command fails with `UNIMPLEMENTED`.
 
 ## Performance
 
-One node, with 2 CPUs and 2 GB each for the proxy and PostgreSQL. 16 writers, 512-byte events,
-median of 3 runs.
+One node, with 4 vCPUs and 4 GB shared by the proxy and PostgreSQL. 512-byte events, median of
+3 runs. Deferred confirms an append before its commit is on disk; flushed, the default, after.
 
-| | Median | p99 |
-| --- | ---: | ---: |
-| Tagged reads/s, 10 events each | 14,028 | 1.74 ms |
-| Tagged reads/s, 50 events each | 8,760 | 2.64 ms |
-| Tagged reads/s, 200 events each | 3,617 | 6.36 ms |
-| Conditional appends/s | 20,333 | 1.38 ms |
-| Read-and-append cycles/s | 3,539 | 11.12 ms |
+| | Deferred | p99 | Flushed | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Appends/s, 16 writers | 16,391 | 1.55 ms | 11,555 | 3.04 ms |
+| Appends/s, 64 writers | 35,609 | 3.12 ms | 27,443 | 4.95 ms |
+| Events/s, batches of 100 | 105,763 | 53.28 ms | 95,457 | 47.33 ms |
+| Conditional appends/s | 15,062 | 1.66 ms | 10,151 | 3.13 ms |
+| Tagged reads/s, 10 events each | 13,592 | 2.46 ms | 13,654 | 2.43 ms |
+| Tagged reads/s, 50 events each | 9,440 | 3.55 ms | 9,422 | 3.56 ms |
+| Tagged reads/s, 200 events each | 4,297 | 7.89 ms | 4,268 | 7.93 ms |
+| Read-and-append cycles/s | 3,738 | 8.34 ms | 3,714 | 7.92 ms |
 
-The [report](perf/reports/2026-12-21-tagged-reads-aws.md) has the setup and the limits of these
+The [report](perf/reports/2026-12-21-full-gcp.md) has the setup and the limits of these
 figures. [`perf/README.md`](perf/README.md) says how to run the tests.
 
 ## Tests

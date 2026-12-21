@@ -22,16 +22,19 @@ perf/
 
 ## Latest results
 
-[Tagged reads and conditional appends](reports/2026-12-21-tagged-reads-aws.md), 21 December 2026:
-the `dcb-micro` profile, 2 CPUs and 2 GB each for the proxy and PostgreSQL, median of 3 runs.
+[0.1.0-alpha.2 on one budget](reports/2026-12-21-full-gcp.md), 21 December 2026: the `baseline`
+and `dcb-micro` profiles, 4 vCPUs and 4 GB shared by the proxy and PostgreSQL, median of 3 runs.
 
-| | Median | p99 |
-| --- | ---: | ---: |
-| Tagged reads/s, 10 events each | 14,028 | 1.74 ms |
-| Tagged reads/s, 50 events each | 8,760 | 2.64 ms |
-| Tagged reads/s, 200 events each | 3,617 | 6.36 ms |
-| Conditional appends/s | 20,333 | 1.38 ms |
-| Read-and-append cycles/s | 3,539 | 11.12 ms |
+| | Deferred | p99 | Flushed | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Appends/s, 16 writers | 16,391 | 1.55 ms | 11,555 | 3.04 ms |
+| Appends/s, 64 writers | 35,609 | 3.12 ms | 27,443 | 4.95 ms |
+| Events/s, batches of 100 | 105,763 | 53.28 ms | 95,457 | 47.33 ms |
+| Conditional appends/s | 15,062 | 1.66 ms | 10,151 | 3.13 ms |
+| Tagged reads/s, 10 events each | 13,592 | 2.46 ms | 13,654 | 2.43 ms |
+| Tagged reads/s, 50 events each | 9,440 | 3.55 ms | 9,422 | 3.56 ms |
+| Tagged reads/s, 200 events each | 4,297 | 7.89 ms | 4,268 | 7.93 ms |
+| Read-and-append cycles/s | 3,738 | 8.34 ms | 3,714 | 7.92 ms |
 
 Earlier reports are in [`reports/`](reports).
 
