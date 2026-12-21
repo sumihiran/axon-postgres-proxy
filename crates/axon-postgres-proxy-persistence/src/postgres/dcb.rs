@@ -213,6 +213,112 @@ fn push_read<'a>(
     }
 }
 
+/// Appends a query for the positions in `range` that match `criteria`, in order, each with
+/// its body if it lies at or after `bodies_from` and with null otherwise.
+///
+/// The body is looked up per position in a subquery of its own, as [`push_read`] does and for
+/// the same reason.
+fn push_positions<'a>(
+    query: &mut QueryBuilder<'a, Pg>,
+    context: ContextRef<'a>,
+    range: Range,
+    criteria: &[Criterion],
+    bodies_from: i64,
+) {
+    query.push("WITH matches AS MATERIALIZED (SELECT u.sequence FROM (");
+    for (index, criterion) in criteria.iter().enumerate() {
+        if index > 0 {
+            query.push(" UNION ");
+        }
+        push_matches(query, context, criterion, range);
+    }
+    query
+        .push(format!(") u ORDER BY u.sequence{} LIMIT ", order(range)))
+        .push_bind(range.limit.unwrap_or(i64::MAX))
+        .push(") SELECT m.sequence, CASE WHEN m.sequence >= ")
+        .push_bind(bodies_from)
+        .push(" THEN (SELECT e.body FROM dcb_events e WHERE e.context_id = ");
+    push_id(query, context);
+    query.push(" AND e.sequence = m.sequence LIMIT 1) END AS body FROM matches m");
+}
+
+impl Postgres {
+    /// What [`Events::read_dcb_head_and_events`] returns without tags, with the bodies this
+    /// node holds left out of the database's answer.
+    ///
+    /// The database decides which events match, as in every read, and where the head is, in
+    /// one statement. It sends the bodies of the matches from the position up to which the
+    /// same criteria were read before; the others are in memory ([`crate::histories`]). A
+    /// body that is not there after all, as when its event was given the tag since, is read
+    /// by its position in a statement of its own.
+    async fn read_head_and_held(
+        &self,
+        context: &str,
+        range: Range,
+        criteria: &[Criterion],
+    ) -> Result<(i64, Vec<Stored>)> {
+        let mut reading = self.histories.begin(context, criteria, range.from);
+        let mut query = QueryBuilder::new("WITH head AS (SELECT id, next_token FROM contexts WHERE name = ");
+        query
+            .push_bind(context)
+            .push(") SELECT r.*, head.next_token, head.id FROM head LEFT JOIN LATERAL (");
+        push_positions(&mut query, ContextRef::Head, range, criteria, reading.bodies_from());
+        query.push(") r ON true ORDER BY r.sequence");
+        let answer = query.build().fetch_all(&self.reads).await?;
+        let Some(first) = answer.first() else {
+            return Err(crate::Error::UnknownContext(context.to_owned()));
+        };
+        let (head, id): (i64, i64) = (first.try_get(2)?, first.try_get(3)?);
+
+        let mut rows = Vec::with_capacity(answer.len());
+        for row in &answer {
+            // A context without a match answers with one row that holds its head alone.
+            if let Some(position) = row.try_get::<Option<i64>, _>(0)? {
+                rows.push((position, row.try_get::<Option<Vec<u8>>, _>(1)?));
+            }
+        }
+        drop(answer);
+        let missing = reading.resolve(id, &mut rows);
+        if !missing.is_empty() {
+            let found = sqlx::query(
+                "SELECT sequence, body FROM dcb_events WHERE context_id = $1 AND sequence = ANY($2) ORDER BY sequence",
+            )
+            .bind(id)
+            .bind(&missing)
+            .fetch_all(&self.reads)
+            .await?;
+            let mut fetched = Vec::with_capacity(found.len());
+            for row in &found {
+                fetched.push((row.try_get(0)?, row.try_get(1)?));
+            }
+            reading.fill(&mut rows, fetched);
+        }
+
+        let mut events = Vec::with_capacity(rows.len());
+        for (position, body) in rows {
+            // An event that matched a moment ago and is gone went with its context, which
+            // was deleted in between.
+            let body = body.ok_or_else(|| crate::Error::UnknownContext(context.to_owned()))?;
+            events.push(Stored {
+                position,
+                body,
+                tags: None,
+            });
+        }
+        // What the read covered: everything below the head, or, if it was cut off by its
+        // limit, everything up to its last event.
+        let full = range
+            .limit
+            .is_some_and(|limit| i64::try_from(events.len()).unwrap_or(i64::MAX) >= limit);
+        let through = match events.last() {
+            Some(last) if full => last.position + 1,
+            _ => head,
+        };
+        reading.finish(through);
+        Ok((head, events))
+    }
+}
+
 #[async_trait]
 impl Events for Postgres {
     fn rows_hold_tags(&self) -> bool {
@@ -262,6 +368,11 @@ impl Events for Postgres {
             limit: Some(limit),
             newest_first: false,
         };
+        // Reads with tags and reads of everything are those of streams and listings, which
+        // read each event once: keeping their bodies would push out the histories read again.
+        if self.histories.enabled() && !tags && !selects_everything(criteria) {
+            return self.read_head_and_held(context, range, criteria).await;
+        }
         // The context is looked up once, by `head`, and the read refers to it there: its row
         // is rewritten by every append, and each look at it walks the versions since vacuum.
         let mut query = QueryBuilder::new("WITH head AS (SELECT id, next_token FROM contexts WHERE name = ");

@@ -21,6 +21,7 @@ use sqlx::{PgConnection, Row};
 
 use crate::append::{Appends, Durability, Locked};
 use crate::engine::{Contexts, Engine, Health};
+use crate::histories::Histories;
 use crate::known::Known;
 use crate::tail::Tail;
 use crate::{ContextSummary, DatabaseError, Error, Reclaimed, Result, Stored, Tag};
@@ -103,6 +104,9 @@ pub(crate) struct Postgres {
     known: Arc<Known>,
     /// The last events this node appended to each context, whatever handle appends.
     tail: Arc<Tail>,
+    /// The bodies of the events this node read, by the criteria they were read with,
+    /// whatever handle reads: the replica's reader too, as a replica holds the same bodies.
+    histories: Arc<Histories>,
 }
 
 /// How a leader session connects. The options carry a password, which `Debug` leaves out.
@@ -118,12 +122,14 @@ impl std::fmt::Debug for SessionOptions {
 impl Postgres {
     /// Connects to the database at `url`, brings the schema up to date, and connects to the
     /// replica at `replica_url`, if one is given. Leader sessions connect to `session_url`,
-    /// if one is given, and to `url` otherwise.
+    /// if one is given, and to `url` otherwise. Up to `event_cache` bytes of the bodies of
+    /// events it reads are kept in memory.
     pub(crate) async fn connect(
         url: &str,
         replica_url: Option<&str>,
         session_url: Option<&str>,
         connections: u32,
+        event_cache: usize,
     ) -> Result<Self> {
         // Read before anything connects, so that a URL that is not one fails at the start.
         let session = session_url.map(|url| url.parse().map(SessionOptions)).transpose()?;
@@ -138,6 +144,7 @@ impl Postgres {
         let known = Arc::new(Known::default());
         let tail = Arc::new(Tail::default());
         Ok(Self {
+            histories: Arc::new(Histories::new(event_cache)),
             reads: pool.clone(),
             appends: Appends::new(
                 append::Writer::new(append_pool.clone(), Durability::default(), Arc::clone(&known)),
@@ -177,6 +184,10 @@ impl Engine for Postgres {
 
     fn tail(&self) -> &Arc<Tail> {
         &self.tail
+    }
+
+    fn event_cache_usage(&self) -> crate::EventCacheUsage {
+        self.histories.usage()
     }
 
     /// Both pools of the database together: the main one and the appends'.

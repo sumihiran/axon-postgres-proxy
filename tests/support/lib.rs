@@ -322,6 +322,7 @@ impl Fixture {
                 replica_url: self.replica.as_ref().map(|replica| replica.url.clone()),
                 session_url: self.session_url.clone(),
                 connections: None,
+                event_cache: None,
             }
         } else {
             assert_eq!(index, 0, "the Turso engine serves one node, not a cluster");

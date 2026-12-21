@@ -26,7 +26,7 @@ use crate::processors::{
 };
 use crate::streams::{Assignment, SegmentStatus, StreamDefinition};
 use crate::tail::Tail;
-use crate::{ContextSummary, NodeRecord, Reclaimed, Result, Stored};
+use crate::{ContextSummary, EventCacheUsage, NodeRecord, Reclaimed, Result, Stored};
 
 /// A database engine: every concern of the store, and where it reads events from.
 pub(crate) trait Engine:
@@ -44,6 +44,12 @@ pub(crate) trait Engine:
 
     /// Returns how many of the engine's connections are in use and how many are idle.
     fn pool_usage(&self) -> (u32, u32);
+
+    /// Returns how the engine's cache of event bodies was used and what it holds; all
+    /// zero for an engine that keeps none.
+    fn event_cache_usage(&self) -> EventCacheUsage {
+        EventCacheUsage::default()
+    }
 
     /// Returns the last events this node appended to each context, which its appends fill,
     /// shared by every handle of the engine.

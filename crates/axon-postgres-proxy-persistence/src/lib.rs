@@ -19,6 +19,7 @@ mod append;
 mod cluster;
 mod dcb;
 mod engine;
+mod histories;
 mod known;
 mod leadership;
 mod postgres;
@@ -156,6 +157,22 @@ pub struct Stored {
     pub tags: Option<Vec<Tag>>,
 }
 
+/// How a node's cache of event bodies was used since the node started, and what it holds.
+///
+/// A read of tagged events gets the bodies it returns in one of three ways, and each body
+/// is counted under one of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EventCacheUsage {
+    /// Bodies answered from memory.
+    pub held: u64,
+    /// Bodies the database sent with the positions of a read.
+    pub read: u64,
+    /// Bodies expected in memory that had to be read by their position after all.
+    pub missed: u64,
+    /// Bytes the cache holds now.
+    pub bytes: u64,
+}
+
 /// Handle to the database. Cloning is cheap and shares the engine's connections.
 ///
 /// A store may have a replica: a hot standby of the database that reads of stored events
@@ -188,6 +205,10 @@ pub enum Database {
         /// Most connections the node reads and writes through at once, besides those of the
         /// appends; `None` for [`Database::DEFAULT_CONNECTIONS`].
         connections: Option<u32>,
+        /// Bytes of memory for the bodies of events the node has read, which it answers
+        /// later reads of the same tagged events with; `None` for
+        /// [`Database::DEFAULT_EVENT_CACHE`], zero to keep none.
+        event_cache: Option<usize>,
     },
     /// Turso, in this process, for development: one node, its data in the file at `path`, or
     /// in memory and gone with the process. No other process may open the file while the
@@ -206,6 +227,13 @@ impl Database {
     /// statement running in the database shares the database's cores with the others. With
     /// many readers at once, the appends that every writer waits for run late behind them.
     pub const DEFAULT_CONNECTIONS: u32 = 12;
+
+    /// Bytes of memory for the bodies of events a node has read, unless configured
+    /// otherwise: 256 MiB.
+    ///
+    /// The database still decides which events a read returns; see
+    /// [`Store::read_dcb_head_and_events`].
+    pub const DEFAULT_EVENT_CACHE: usize = 256 << 20;
 }
 
 impl fmt::Debug for Database {
@@ -244,12 +272,14 @@ impl Store {
                 replica_url,
                 session_url,
                 connections,
+                event_cache,
             } => Arc::new(
                 postgres::Postgres::connect(
                     url,
                     replica_url.as_deref(),
                     session_url.as_deref(),
                     connections.unwrap_or(Database::DEFAULT_CONNECTIONS),
+                    event_cache.unwrap_or(Database::DEFAULT_EVENT_CACHE),
                 )
                 .await?,
             ),
@@ -270,6 +300,7 @@ impl Store {
             replica_url: None,
             session_url: None,
             connections: None,
+            event_cache: None,
         })
         .await
     }
@@ -409,6 +440,13 @@ impl Store {
         self.engine.pool_usage()
     }
 
+    /// Returns how this node's cache of event bodies was used since the node started, and
+    /// what it holds; all zero where the engine keeps none.
+    #[must_use]
+    pub fn event_cache_usage(&self) -> EventCacheUsage {
+        self.engine.event_cache_usage()
+    }
+
     /// Returns the positions of the events of `context` that this node holds in memory and
     /// serves reads of, if it holds any: the last it appended, while a subscription to the
     /// changes ([`Store::changes`]) is open.
@@ -532,6 +570,11 @@ impl Store {
     ///
     /// The events are exactly those below the position returned, as if the position had
     /// been read first and then the events below it.
+    ///
+    /// On PostgreSQL a read without tags takes the bodies of events that an earlier read
+    /// of the same criteria returned from the node's memory, within the budget of
+    /// [`Database::Postgres`]. The database is still asked which events match, on every
+    /// read, so the answer is the one it would give whole.
     ///
     /// # Errors
     ///

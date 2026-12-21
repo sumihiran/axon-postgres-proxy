@@ -111,6 +111,7 @@ async fn prometheus(store: Arc<EventStore>, leaders: Arc<Leaders>, node: String)
             .collect(),
         segments,
         pool: store.store().pool_usage(),
+        event_cache: store.store().event_cache_usage(),
         interruptions: store.subscription_interruptions(),
         leadership: (
             leaders.led(),

@@ -12,7 +12,7 @@ use axon_postgres_proxy_frontend::proto::grpc::control::platform_service_client:
 use axon_postgres_proxy_frontend::proto::grpc::control::{ClientIdentification, PlatformInboundInstruction};
 use axon_postgres_proxy_frontend::proto::grpc::event::dcb::dcb_event_store_client::DcbEventStoreClient;
 use axon_postgres_proxy_frontend::proto::grpc::event::dcb::{
-    AppendEventsRequest, ConsistencyCondition, Criterion, Event as TaggedBody, SourceEventsRequest,
+    AddTagsRequest, AppendEventsRequest, ConsistencyCondition, Criterion, Event as TaggedBody, SourceEventsRequest,
     StreamEventsRequest, Tag, TaggedEvent, TagsAndNamesCriterion,
 };
 use axon_postgres_proxy_frontend::proto::grpc::event::event_store_client::EventStoreClient;
@@ -260,6 +260,73 @@ async fn tagged_event_operations_are_measured_per_context() {
         Some(0.0),
         "the stream is gone once the client leaves"
     );
+}
+
+/// A source by tag made again gets the bodies of its events from the node's memory, and
+/// the node says how many it took from there and how many it read.
+#[tokio::test]
+async fn bodies_that_sources_take_from_memory_are_counted() {
+    let fixture = Fixture::start_as("bodies", Access::open()).await;
+    let mut store = DcbEventStoreClient::new(fixture.context("courses").await);
+    let seat = Tag {
+        key: b"seat".to_vec(),
+        value: b"1".to_vec(),
+    };
+    let booked = AppendEventsRequest {
+        condition: None,
+        event: vec![TaggedEvent {
+            event: Some(TaggedBody {
+                identifier: "e".to_owned(),
+                name: "booked".to_owned(),
+                ..TaggedBody::default()
+            }),
+            tag: vec![seat.clone()],
+        }],
+    };
+    store.append(tokio_stream::iter(vec![booked])).await.unwrap();
+    // The node holds the events it appended last in memory, tags and all, and forgets them
+    // when their tags change. From then on a source by tag is read from the database.
+    let row = Tag {
+        key: b"row".to_vec(),
+        value: b"1".to_vec(),
+    };
+    store
+        .add_tags(AddTagsRequest {
+            sequence: 0,
+            tag: vec![row],
+        })
+        .await
+        .unwrap();
+    let by_seat = SourceEventsRequest {
+        from_sequence: 0,
+        criterion: vec![Criterion {
+            tags_and_names: Some(TagsAndNamesCriterion {
+                name: Vec::new(),
+                tag: vec![seat],
+            }),
+        }],
+    };
+    for _ in 0..2 {
+        drain(&mut store.source(by_seat.clone()).await.unwrap().into_inner()).await;
+    }
+
+    let scraped = scrape_until(&fixture, |scrape| {
+        sample(scrape, metric::SOURCE.count.unwrap(), &of("bodies-0", "courses")) == Some(2.0)
+    })
+    .await;
+    // On PostgreSQL the second source got the body from memory. A development server reads
+    // in its own process and keeps none.
+    let (read, held) = if common::embedded() { (0.0, 0.0) } else { (1.0, 1.0) };
+    let bodies = |result| {
+        let labels = [(metric::NODE_LABEL, "bodies-0"), (metric::RESULT_LABEL, result)];
+        sample(&scraped, metric::EVENT_CACHE_BODIES, &labels)
+    };
+    assert_eq!(
+        (bodies("read"), bodies("held"), bodies("missed")),
+        (Some(read), Some(held), Some(0.0))
+    );
+    let kept = sample(&scraped, metric::EVENT_CACHE_BYTES, &[(metric::NODE_LABEL, "bodies-0")]);
+    assert_eq!(kept.is_some_and(|bytes| bytes > 0.0), !common::embedded());
 }
 
 #[tokio::test]

@@ -16,6 +16,7 @@
 //! | `AXON_POSTGRES_PROXY_DATABASE_URL` | PostgreSQL connection URL. Connections are encrypted if the database offers TLS, without verifying it. End the URL with `?sslmode=require` to refuse an unencrypted connection, or with `?sslmode=verify-full&sslrootcert=<PEM file>` to verify the database's certificate too, against that authority and the system's; the other `sslmode`s, `sslcert`, and `sslkey` are libpq's as well. The same goes for the other database URLs | required, except by `start-dev` |
 //! | `AXON_POSTGRES_PROXY_APPEND_DURABILITY` | When an append of events is confirmed: `flushed`, once its commit is on disk; or `deferred`, once its commit is in the database's write-ahead log, which the database writes to disk within a fraction of a second, as Axon Server does. With `deferred`, a crash of the database can lose the appends of that last fraction of a second, never part of one and never one without those before it. On a development server it holds for every write: a crash of the machine, not of the process, can lose the last ones | `flushed` |
 //! | `AXON_POSTGRES_PROXY_DATABASE_MAX_CONNECTIONS` | Most connections to the database (and to the replica) the node reads and writes through at once, besides a few of its own for appends. Few is faster: a statement that waits for a connection waits in the node, while one more running in the database shares its cores with the others and holds up the appends that every writer waits for. Raise it for a database with many cores | 12 |
+//! | `AXON_POSTGRES_PROXY_EVENT_CACHE_MB` | Memory, in MiB, for the bodies of events the node has read. A read of tagged events that was made before with the same criteria then gets those bodies from the node's memory and asks the database only which events match, and for the bodies of the events stored since. What a read returns is the same either way. 0 keeps none | 256 |
 //! | `AXON_POSTGRES_PROXY_REPLICA_DATABASE_URL` | PostgreSQL connection URL of a replica of the database (a hot standby) that streams of events read from, so that they do not load the database that takes the writes. One server, not several behind one address; give each node a replica of its own to spread the reads | none: everything is read from the database |
 //! | `AXON_POSTGRES_PROXY_GRPC_PORT` | Port of the gRPC services | 8124 |
 //! | `AXON_POSTGRES_PROXY_HTTP_PORT` | Port of the HTTP endpoints: the web UI and its API, and health | 9024 |
@@ -429,6 +430,16 @@ fn node() -> Result<Config, Box<dyn Error>> {
                         .ok_or_else(|| {
                             format!("AXON_POSTGRES_PROXY_DATABASE_MAX_CONNECTIONS is not a positive number: {value}")
                         })?,
+                ),
+                None => None,
+            },
+            event_cache: match optional("AXON_POSTGRES_PROXY_EVENT_CACHE_MB") {
+                Some(value) => Some(
+                    value
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|megabytes| megabytes.checked_mul(1 << 20))
+                        .ok_or_else(|| format!("AXON_POSTGRES_PROXY_EVENT_CACHE_MB is not a number of MiB: {value}"))?,
                 ),
                 None => None,
             },

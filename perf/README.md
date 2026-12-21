@@ -194,6 +194,11 @@ Say these with the numbers wherever they are shown:
   `deferred`; then it confirms once the commit is in PostgreSQL's write-ahead log, which
   PostgreSQL writes to disk within a fraction of a second. Choose with
   `PERF_AXON_POSTGRES_PROXY_DURABILITY`; a report lists it among its stack settings.
+- **Memory for event bodies.** The proxy keeps the bodies of events it read, 256 MiB by
+  default, and a tagged read made before asks PostgreSQL only which events match. A scenario
+  that reads few entities over and over shows this at its best. Set
+  `PERF_AXON_POSTGRES_PROXY_EVENT_CACHE_MB` (0 for none); a report lists it among its stack
+  settings.
 - **Equal cores, divided differently.** Axon Server has four cores and 4 GB.
   Axon Postgres Proxy and its database have two cores and 2 GB each, because the database is part of
   what Axon Postgres Proxy needs.

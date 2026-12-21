@@ -6,7 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Metrics: duration of tagged reads, and the events they returned
+- Memory for the bodies of events a node has read (`AXON_POSTGRES_PROXY_EVENT_CACHE_MB`, 256 MiB
+  by default, 0 for none). A tagged read made before with the same criteria asks PostgreSQL only
+  which events match. A node may use that much more memory than before
+- Metrics: duration of tagged reads, events they returned, and use of the memory for bodies
 
 ### Changed
 

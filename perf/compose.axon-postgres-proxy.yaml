@@ -59,6 +59,8 @@ services:
       AXON_POSTGRES_PROXY_NODE_NAME: axon-postgres-proxy
       # flushed or deferred; see perf/README.md.
       AXON_POSTGRES_PROXY_APPEND_DURABILITY: ${PERF_AXON_POSTGRES_PROXY_DURABILITY:-flushed}
+      # Memory for the bodies of events read, in MiB; empty for the proxy's default, 0 for none.
+      AXON_POSTGRES_PROXY_EVENT_CACHE_MB: ${PERF_AXON_POSTGRES_PROXY_EVENT_CACHE_MB:-}
     ports: ["9024:9024", "8124:8124"]
     cpuset: ${PERF_TARGET_CPUSET:-0-1}
     cpus: ${PERF_TARGET_CPUS:-2}

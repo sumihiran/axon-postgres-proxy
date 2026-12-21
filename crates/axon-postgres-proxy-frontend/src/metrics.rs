@@ -129,6 +129,18 @@ const TRACKING_STREAMS: &str = "axon_postgres_proxy_tracking_streams_active";
 /// Counter: events sent to clients, by context and by kind: of stream, or `source`.
 pub const EVENTS_DELIVERED: &str = "axon_postgres_proxy_events_delivered_total";
 
+/// Counter: bodies of events that reads of tagged events returned, by where they came from
+/// ([`RESULT_LABEL`]).
+pub const EVENT_CACHE_BODIES: &str = "axon_postgres_proxy_event_cache_bodies_total";
+
+/// Gauge: bytes of event bodies this node holds in memory to answer reads with.
+pub const EVENT_CACHE_BYTES: &str = "axon_postgres_proxy_event_cache_bytes";
+
+/// Label saying where a read got a body: `held` in this node's memory, `read` from the
+/// database with the positions, or `missed`, expected in memory and read from the database
+/// after all.
+pub const RESULT_LABEL: &str = "result";
+
 /// Gauge: last confirmed token of a persistent stream segment.
 const SEGMENT_POSITION: &str = "axon_postgres_proxy_persistent_stream_segment_position";
 
@@ -238,6 +250,15 @@ fn ready() {
             "Times this node lost its subscription to changes made on other nodes"
         );
         describe_gauge!(POOL_CONNECTIONS, "This node's database connections, by state");
+        describe_counter!(
+            EVENT_CACHE_BODIES,
+            "Bodies of events that reads of tagged events returned, by where they came from"
+        );
+        describe_gauge!(
+            EVENT_CACHE_BYTES,
+            metrics::Unit::Bytes,
+            "Bytes of event bodies this node holds in memory to answer reads with"
+        );
         describe_leadership();
     });
 }
@@ -533,6 +554,8 @@ pub(crate) struct Snapshot {
     pub(crate) segments: Vec<SegmentProgress>,
     /// This node's database connections in use and idle.
     pub(crate) pool: (u32, u32),
+    /// How this node's cache of event bodies was used, and what it holds.
+    pub(crate) event_cache: axon_postgres_proxy_persistence::EventCacheUsage,
     /// Times this node lost its subscription to other nodes' changes.
     pub(crate) interruptions: u64,
     /// Contexts and replication groups this node leads, and the terms as leader of a group
@@ -583,6 +606,16 @@ pub(crate) fn render(node: &str, snapshot: &Snapshot) -> String {
         &[(NODE_LABEL, node.to_owned()), ("state", "idle".to_owned())]
     )
     .set(f64::from(idle));
+
+    let cache = snapshot.event_cache;
+    for (result, bodies) in [("held", cache.held), ("read", cache.read), ("missed", cache.missed)] {
+        counter!(
+            EVENT_CACHE_BODIES,
+            &[(NODE_LABEL, node.to_owned()), (RESULT_LABEL, result.to_owned())]
+        )
+        .absolute(bodies);
+    }
+    gauge!(EVENT_CACHE_BYTES, &[(NODE_LABEL, node.to_owned())]).set(cache.bytes as f64);
 
     counter!(SUBSCRIPTION_INTERRUPTIONS, &[(NODE_LABEL, node.to_owned())]).absolute(snapshot.interruptions);
 
