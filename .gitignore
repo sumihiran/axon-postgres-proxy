@@ -34,6 +34,7 @@ flamegraph.svg
 
 # Axon Server's results: its terms forbid sharing them, so they stay out of the repository
 /perf/baselines/axonserver-*
+/perf/baselines/**/axonserver*/
 
 # Claude Code local settings
 .claude/settings.local.json

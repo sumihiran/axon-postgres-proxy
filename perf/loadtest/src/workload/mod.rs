@@ -208,7 +208,8 @@ pub(crate) async fn prepare(workload: &Workload, run: &Run<'_>) -> Result<(), Er
     match workload {
         Workload::EventSourcing(parameters) => event_sourcing::prepare(parameters, run).await,
         Workload::CatchUp(parameters) => catch_up::prepare(parameters, run).await,
-        Workload::Append(_) | Workload::LiveStream(_) | Workload::TaggedAppend(_) => Ok(()),
+        Workload::TaggedAppend(parameters) => tagged_append::prepare(parameters, run).await,
+        Workload::Append(_) | Workload::LiveStream(_) => Ok(()),
     }
 }
 

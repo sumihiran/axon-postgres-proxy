@@ -7,9 +7,11 @@ perf/
   compose.yaml          the stack: Prometheus, Grafana
   compose.<target>.yaml the server under test, added to the stack
   run.sh                runs a profile several times, each on a target started anew
+  micro.sh              the same for a machine with Docker Desktop; micro.py sets its runs side by side
   targets/              one file per server that can be tested
-  profiles/             what to run: baseline.toml, smoke.toml, and single concerns of the
-                        baseline (tagged-append.toml, live-stream.toml)
+  profiles/             what to run: baseline.toml, smoke.toml, single concerns of the
+                        baseline (tagged-append.toml, live-stream.toml), and dcb-micro.toml:
+                        the tagged read and the conditional append at fixed lengths of history
   prometheus/           scrape configuration
   grafana/              provisioned data source and dashboard
   baselines/            recorded results, JSON and Markdown
@@ -90,6 +92,29 @@ Axon Server.
 A run of the baseline profile takes about half an hour. Run `perf/run.sh <target> smoke 1`
 first after any change to the stack; it takes a few minutes and its numbers mean nothing.
 
+### On a machine with Docker Desktop
+
+`run.sh` runs the load generator on the host and pins it with `taskset`. Where the target runs
+in Docker's virtual machine, as on a Mac, the host reaches it through port forwarding and can't
+be pinned. `micro.sh` runs the load generator in a container beside the target instead:
+
+```bash
+docker build -f perf/loadtest/Dockerfile -t axon-postgres-proxy-loadtest .
+docker build -f docker/Dockerfile --target server -t axon-postgres-proxy:server .
+PERF_AXON_POSTGRES_PROXY_DURABILITY=deferred perf/micro.sh axon-postgres-proxy dcb-micro 3
+PERF_LABEL=no-cache PERF_AXON_POSTGRES_PROXY_EVENT_CACHE_MB=0 perf/micro.sh axon-postgres-proxy dcb-micro 3
+python3 -I perf/micro.py perf/baselines/micro/no-cache perf/baselines/micro/axon-postgres-proxy
+```
+
+Each scenario's report goes to `perf/baselines/micro/<label>/run-<n>/`, with the proxy's metrics
+and the database's statistics beside it. `micro.py` gives the median of each label and its
+difference from the first. Monitoring isn't started. A laptop is noisy: runs of one image have
+differed by 20 to 50% here, so run the labels in turn and several times, and take magnitudes from
+a quiet machine. For the `axonserver` target, set `PERF_OUT` to a folder outside the repository.
+
+`perf/compose.statements.yaml`, given in `PERF_COMPOSE_EXTRA`, has PostgreSQL count its
+statements (`pg_stat_statements`); `micro.sh` then saves the costliest beside each report.
+
 Only one target can be up at a time, because both use port 8124 for gRPC (HTTP is on 8024 for Axon Server, 9024 for Axon Postgres Proxy). To look at a
 target by hand, bring the stack up with its file and run the load generator yourself:
 
@@ -129,7 +154,7 @@ the aggregate API, where an aggregate's event is numbered by its global sequence
 | `event-sourcing` | Writers load an aggregate by replaying its events, then append its next event | `load`, `append`, `cycle` |
 | `catch-up` | Subscribers read a pre-loaded store from first event to last, over and over | `read-1000` (per thousand events), `full-pass` |
 | `live-stream` | Writers append at a fixed rate while subscribers tail the stream | `append`, `deliver` (append to arrival) |
-| `tagged-append` | Writers read an entity's tagged events, then append on the condition that none was added | `source`, `append`, `cycle` |
+| `tagged-append` | Writers read an entity's tagged events, then append on the condition that none was added. `history` gives every entity that many events first; `steps` runs the read alone (`source`) or the append alone (`append`) | `source`, `append`, `cycle` |
 
 For every operation the report gives throughput (operations and units of work per second;
 a unit is an event), exact latency percentiles from an HDR histogram, and errors by code.

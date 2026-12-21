@@ -185,8 +185,30 @@ pub(crate) struct TaggedAppend {
     pub(crate) rate: Option<f64>,
     /// Number of entities, each identified by a tag.
     pub(crate) entities: usize,
+    /// Events each entity has before load starts. They are stored in turn, an event of every
+    /// entity before the next of any, so that an entity's events lie apart in the store.
+    #[serde(default)]
+    pub(crate) history: usize,
+    /// The steps of the cycle that are run and measured.
+    #[serde(default)]
+    pub(crate) steps: Steps,
     /// Size of each event's payload in bytes.
     pub(crate) payload_bytes: usize,
+}
+
+/// The steps of a tagged read-and-append cycle a scenario runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Steps {
+    /// Read the entity's events, then append on the condition that none was added.
+    #[default]
+    Cycle,
+    /// Read only: histories keep the length they were given.
+    Source,
+    /// Append only, on the condition that none was added since the writer's last append to
+    /// the entity, whose answer gives the marker. A writer reads an entity once, unmeasured,
+    /// before its first append to it.
+    Append,
 }
 
 /// Reads and parses a TOML file.
