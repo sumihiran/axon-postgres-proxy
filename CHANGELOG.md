@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Metrics: duration of tagged reads, and the events they returned
+
 ### Changed
 
 - mimalloc is the server's memory allocator

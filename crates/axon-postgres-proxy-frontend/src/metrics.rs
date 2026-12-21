@@ -84,9 +84,10 @@ pub const READ_AGGREGATE: Family = Family {
     errors: None,
 };
 
-/// Sourcing tagged events; the unit of work is a source request.
+/// Sourcing tagged events; the unit of work is a source request. The events they returned
+/// are counted with the events delivered, as the kind `source`.
 pub const SOURCE: Family = Family {
-    duration: None,
+    duration: Some("axon_postgres_proxy_events_source_duration_seconds"),
     active: "axon_postgres_proxy_events_source_active",
     count: Some("axon_postgres_proxy_events_source_requests_total"),
     errors: Some("axon_postgres_proxy_events_source_errors_total"),
@@ -125,8 +126,8 @@ const RPC_DURATION: &str = "axon_postgres_proxy_rpc_server_duration_seconds";
 /// Gauge: tracking streams open on this node, by context.
 const TRACKING_STREAMS: &str = "axon_postgres_proxy_tracking_streams_active";
 
-/// Counter: events sent to clients, by context and kind of stream.
-const EVENTS_DELIVERED: &str = "axon_postgres_proxy_events_delivered_total";
+/// Counter: events sent to clients, by context and by kind: of stream, or `source`.
+pub const EVENTS_DELIVERED: &str = "axon_postgres_proxy_events_delivered_total";
 
 /// Gauge: last confirmed token of a persistent stream segment.
 const SEGMENT_POSITION: &str = "axon_postgres_proxy_persistent_stream_segment_position";
@@ -455,6 +456,8 @@ pub(crate) enum Delivery {
     Persistent,
     /// A stream of tagged events.
     Tagged,
+    /// A source of tagged events, which ends at the head.
+    Source,
 }
 
 /// Counts `events` events sent to a client.
@@ -463,6 +466,7 @@ pub(crate) fn delivered(node: &str, context: &str, kind: Delivery, events: u64) 
         Delivery::Tracking => "tracking",
         Delivery::Persistent => "persistent",
         Delivery::Tagged => "tagged",
+        Delivery::Source => "source",
     };
     let labels = [
         (NODE_LABEL, node.to_owned()),

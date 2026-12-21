@@ -215,6 +215,16 @@ async fn tagged_event_operations_are_measured_per_context() {
     .await;
     assert_family(&streaming, "tagged-0", &metric::APPEND, "courses", 1.0, 1.0);
     assert_family(&streaming, "tagged-0", &metric::SOURCE, "courses", 2.0, 2.0);
+    let sourced = [
+        of("tagged-0", "courses")[0],
+        of("tagged-0", "courses")[1],
+        ("kind", "source"),
+    ];
+    assert_eq!(
+        sample(&streaming, metric::EVENTS_DELIVERED, &sourced),
+        Some(2.0),
+        "each source returned the one event"
+    );
     assert_eq!(
         sample(&streaming, metric::STREAM.active, &of("tagged-0", "courses")),
         Some(1.0),

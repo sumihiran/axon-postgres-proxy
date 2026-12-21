@@ -124,6 +124,16 @@ async fn send_range<T: Send>(
     }
 }
 
+/// Counts `events` events that a source on `node` returned from `context`.
+fn sourced(node: &str, context: &str, events: usize) {
+    delivered(
+        node,
+        context,
+        Delivery::Source,
+        u64::try_from(events).unwrap_or(u64::MAX),
+    );
+}
+
 /// Spawns `work`, measured as `operation`, and forwards its failure, if any, to the client
 /// as the end of the stream.
 fn spawn_stream<T, F>(replies: mpsc::Sender<Result<T, Status>>, operation: Operation, work: F)
@@ -243,6 +253,7 @@ impl DcbEventStore for Dcb {
         let marker = dcb::SourceEventsResponse {
             result: Some(SourceResult::ConsistencyMarker(head.max(request.from_sequence))),
         };
+        sourced(&self.node, &context, replies.len());
         if i64::try_from(replies.len()).unwrap_or(i64::MAX) < READ_BATCH {
             // Everything there is: the reply is complete before it is sent, and goes out as
             // one, with no task or channel between the database and the client.
@@ -255,16 +266,15 @@ impl DcbEventStore for Dcb {
         let (sender, stream) = reply_channel();
         let forwarding = sender.clone();
         let rest_from = after_last.unwrap_or(request.from_sequence);
+        let node = self.node.clone();
         spawn_stream(forwarding, operation, async move {
             for reply in replies {
                 if sender.send(Ok(reply)).await.is_err() {
                     return Ok(());
                 }
             }
-            if send_range(store.store(), &context, rest_from, head, &criteria, &sender, wrap)
-                .await?
-                .is_some()
-            {
+            if let Some(sent) = send_range(store.store(), &context, rest_from, head, &criteria, &sender, wrap).await? {
+                sourced(&node, &context, sent);
                 let _ignored = sender.send(Ok(marker)).await;
             }
             Ok(())
@@ -546,6 +556,7 @@ impl SnapshottedDcbEventStore for Dcb {
         let (replies, stream) = reply_channel();
         let sender = replies.clone();
         let operation = Operation::start(&crate::metrics::SOURCE, &self.node, &context);
+        let node = self.node.clone();
         spawn_stream(replies, operation, async move {
             let criteria = criteria(request.criterion);
             let head = store.store().next_position(&context).await.map_err(status)?;
@@ -567,10 +578,8 @@ impl SnapshottedDcbEventStore for Dcb {
             let wrap = |event| dcb::SnapshottedSourceEventsResponse {
                 result: Some(SnapshottedResult::Event(event)),
             };
-            if send_range(store.store(), &context, from, head, &criteria, &sender, wrap)
-                .await?
-                .is_some()
-            {
+            if let Some(sent) = send_range(store.store(), &context, from, head, &criteria, &sender, wrap).await? {
+                sourced(&node, &context, sent);
                 let reply = dcb::SnapshottedSourceEventsResponse {
                     result: Some(SnapshottedResult::ConsistencyMarker(head)),
                 };
