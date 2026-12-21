@@ -2,7 +2,10 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.0-alpha.2] - 2026-12-21
+
+A node reads a history it has read before two to three times as fast, at 50 and 200 events. See the [report](https://github.com/sumihiran/axon-postgres-proxy/blob/v0.1.0-alpha.2/perf/reports/2026-12-21-tagged-reads-aws.md).
+A database of `0.1.0-alpha.1` works as it is.
 
 ### Added
 
@@ -30,4 +33,5 @@ First alpha. See the [quick start and limits](https://github.com/sumihiran/axon-
 - Access tokens, OIDC, and TLS, to PostgreSQL included
 - Prometheus metrics and OpenTelemetry export
 
+[0.1.0-alpha.2]: https://github.com/sumihiran/axon-postgres-proxy/releases/tag/v0.1.0-alpha.2
 [0.1.0-alpha.1]: https://github.com/sumihiran/axon-postgres-proxy/releases/tag/v0.1.0-alpha.1
