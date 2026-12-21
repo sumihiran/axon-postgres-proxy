@@ -134,7 +134,17 @@ describe() {
 }
 
 # The shell command that prints how much CPU time a container has used, as the kernel counts it.
-cpu_stat() { quoted "${docker[@]}" exec "$1" cat /sys/fs/cgroup/cpu.stat; }
+# It reads the container's control group from the host, found through the container's first
+# process each time, as the container is started anew for every scenario. An image may have no
+# cat of its own. Where the host has no such files (Docker in a virtual machine), it asks the
+# container.
+cpu_stat() {
+  local docker_command
+  docker_command=$(quoted "${docker[@]}")
+  printf '%s' "pid=\$(${docker_command}inspect --format '{{.State.Pid}}' $1) && " \
+    "group=\$(cut -d: -f3 \"/proc/\$pid/cgroup\" 2>/dev/null) && [ -n \"\$group\" ] && [ \"\$group\" != / ] && " \
+    "cat \"/sys/fs/cgroup\$group/cpu.stat\" || ${docker_command}exec $1 cat /sys/fs/cgroup/cpu.stat"
+}
 
 # Has the CPU use of a container measured, under the name given to it. Fails now if it cannot
 # be read, rather than leave it out of every report of the run.
