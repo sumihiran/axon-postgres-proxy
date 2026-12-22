@@ -20,7 +20,7 @@
 //! | `AXON_POSTGRES_PROXY_REPLICA_DATABASE_URL` | PostgreSQL connection URL of a replica of the database (a hot standby) that streams of events read from, so that they do not load the database that takes the writes. One server, not several behind one address; give each node a replica of its own to spread the reads | none: everything is read from the database |
 //! | `AXON_POSTGRES_PROXY_GRPC_PORT` | Port of the gRPC services | 8124 |
 //! | `AXON_POSTGRES_PROXY_HTTP_PORT` | Port of the HTTP endpoints: the web UI and its API, and health | 9024 |
-//! | `AXON_POSTGRES_PROXY_METRICS_PORT` | Port of the metrics endpoint, `/metrics`, in the Prometheus text format | 9124 |
+//! | `AXON_POSTGRES_PROXY_METRICS_PORT` | Port of the metrics endpoint, `/metrics`, in the Prometheus text format, and of `/health` for probes: never over TLS | 9124 |
 //! | `AXON_POSTGRES_PROXY_ACCESS_TOKEN` | Shared token client calls must carry; setting it turns access control by shared tokens on, which is meant for development and tests. An alternative to `AXON_POSTGRES_PROXY_AUTH_AUTHORIZER` | none |
 //! | `AXON_POSTGRES_PROXY_ADMIN_TOKEN` | Shared token management calls must carry | the access token |
 //! | `AXON_POSTGRES_PROXY_AUTH_AUTHORIZER` | `default` to authorize every call by the caller's roles, as Temporal's default authorizer does; with `AXON_POSTGRES_PROXY_AUTH_CLAIM_MAPPER=default` this turns access control by tokens of an OIDC identity provider on | empty: every call is allowed |

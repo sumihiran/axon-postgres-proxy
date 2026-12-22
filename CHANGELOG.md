@@ -2,6 +2,15 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Health check in the image: `docker ps` shows whether the node serves, and Compose can wait for it
+  with `condition: service_healthy`
+- `GET /health` on the metrics port as well, without TLS, for probes
+- Shell and BusyBox tools in the image, `wget` among them
+
 ## [0.1.0-alpha.2] - 2026-12-21
 
 A node reads a history it has read before two to three times as fast, at 50 and 200 events. See the [report](https://github.com/sumihiran/axon-postgres-proxy/blob/v0.1.0-alpha.2/perf/reports/2026-12-21-tagged-reads-aws.md).

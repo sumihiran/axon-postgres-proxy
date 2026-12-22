@@ -71,7 +71,8 @@ pub struct Config {
     pub grpc_addr: SocketAddr,
     /// Address the HTTP endpoints listen on. Port 0 picks a free port.
     pub http_addr: SocketAddr,
-    /// Address the metrics endpoint (`/metrics`) listens on. Port 0 picks a free port.
+    /// Address the metrics endpoint (`/metrics`) listens on, with `/health` beside it, both
+    /// without TLS. Port 0 picks a free port.
     pub metrics_addr: SocketAddr,
     /// Name of this node.
     pub node_name: String,
@@ -320,7 +321,8 @@ pub async fn start(config: Config) -> Result<Running, Error> {
             .map(Arc::new),
     ));
     serve_http(&mut tasks, http_listener, http_tls, router, &draining)?;
-    let metrics = metrics_router(Arc::clone(&events), &leaders, &node);
+    let metrics = metrics_router(Arc::clone(&events), &leaders, &node)
+        .merge(health::report_router(Arc::clone(&health), &node.name));
     serve_http(&mut tasks, metrics_listener, None, metrics, &draining)?;
     let keys = config.access.keys();
     let background = Background {

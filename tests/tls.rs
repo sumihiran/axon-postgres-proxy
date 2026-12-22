@@ -108,6 +108,19 @@ async fn a_node_that_requires_client_certificates_turns_away_clients_without_one
 }
 
 #[tokio::test]
+async fn a_node_that_speaks_tls_reports_its_health_without_it_on_the_metrics_port() {
+    let pki = Pki::new();
+    let fixture = secured(&pki, "plain-health", true, 1).await;
+
+    let health = fixture.metrics(0).replacen("/metrics", "/health", 1);
+    assert!(health.starts_with("http://"));
+    let answer = reqwest::get(health).await.expect("the metrics listener answers");
+    assert_eq!(answer.status(), 200);
+    let report: serde_json::Value = answer.json().await.expect("the health is JSON");
+    assert_eq!(report["status"], "SERVING", "{report}");
+}
+
+#[tokio::test]
 async fn an_append_is_sent_on_to_the_leader_over_tls_with_the_nodes_certificate() {
     let pki = Pki::new();
     let fixture = secured(&pki, "internode", true, 2).await;

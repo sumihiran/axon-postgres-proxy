@@ -5,6 +5,9 @@
 //! answers with every check, for load balancers, orchestrators, and people. The gRPC
 //! service reports the overall state (the service named `""`), refreshed every
 //! [`CHECK_INTERVAL`], for clients and probes that speak gRPC.
+//!
+//! `GET /health` is on the metrics port too, which never speaks TLS, for probes that have no
+//! certificate or no TLS at all, such as the health check of the container image.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,15 +29,22 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 /// The service name under which the gRPC health service reports the whole node.
 const WHOLE_NODE: &str = "";
 
-/// Builds `GET /health`: the node's health with every check, as JSON, with status 200 if
-/// it serves and 503 if it does not. Also `GET /actuator/health` and `GET /actuator/info`,
-/// the endpoints clients and their test harnesses wait on before they connect: the overall
-/// state as `UP` or `DOWN`, and the server's version. All are open.
-pub(crate) fn router(health: Arc<Health>, node: &str) -> Router {
+/// Builds `GET /health`: the node's health with every check, as JSON.
+///
+/// It answers with status 200 if the node serves and 503 if it does not, and is open.
+pub(crate) fn report_router(health: Arc<Health>, node: &str) -> Router {
     let node: Arc<str> = Arc::from(node);
+    Router::new().route("/health", get(move || report(Arc::clone(&health), Arc::clone(&node))))
+}
+
+/// Builds the health endpoints of the HTTP port, all of them open.
+///
+/// They are `GET /health` ([`report_router`]), and `GET /actuator/health` and
+/// `GET /actuator/info`, the endpoints clients and their test harnesses wait on before they
+/// connect: the overall state as `UP` or `DOWN`, and the server's version.
+pub(crate) fn router(health: Arc<Health>, node: &str) -> Router {
     let overall = Arc::clone(&health);
-    Router::new()
-        .route("/health", get(move || report(Arc::clone(&health), Arc::clone(&node))))
+    report_router(health, node)
         .route("/actuator/health", get(move || actuator_health(Arc::clone(&overall))))
         .route("/actuator/info", get(actuator_info))
 }
