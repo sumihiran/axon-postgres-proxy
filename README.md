@@ -30,7 +30,7 @@ Start a development server. It needs no PostgreSQL, and its data is gone when it
 
 ```bash
 docker run -d --name axon-postgres-proxy -p 127.0.0.1:8124:8124 -p 127.0.0.1:9024:9024 \
-  ghcr.io/sumihiran/axon-postgres-proxy:0.1.0-alpha.2 start-dev
+  ghcr.io/sumihiran/axon-postgres-proxy:0.1.0-alpha.3 start-dev
 ```
 
 Or start the proxy on PostgreSQL, which is how to run it for anything else:
@@ -42,7 +42,7 @@ docker run -d --name axon-db --network axon \
 docker run -d --name axon-postgres-proxy --network axon --restart on-failure \
   -p 127.0.0.1:8124:8124 -p 127.0.0.1:9024:9024 \
   -e AXON_POSTGRES_PROXY_DATABASE_URL=postgres://axon:axon@axon-db:5432/events \
-  ghcr.io/sumihiran/axon-postgres-proxy:0.1.0-alpha.2
+  ghcr.io/sumihiran/axon-postgres-proxy:0.1.0-alpha.3
 ```
 
 Either way, create the `default` context once the server is up:

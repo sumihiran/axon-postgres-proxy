@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.0-alpha.3] - 2026-12-22
+
+Docker and Compose can see whether a node serves, and a node with connected clients stops when asked.
+A database of `0.1.0-alpha.2` works as it is.
+
 ### Added
 
 - Health check in the image: `docker ps` shows whether the node serves, and Compose can wait for it
@@ -49,5 +54,6 @@ First alpha. See the [quick start and limits](https://github.com/sumihiran/axon-
 - Access tokens, OIDC, and TLS, to PostgreSQL included
 - Prometheus metrics and OpenTelemetry export
 
+[0.1.0-alpha.3]: https://github.com/sumihiran/axon-postgres-proxy/releases/tag/v0.1.0-alpha.3
 [0.1.0-alpha.2]: https://github.com/sumihiran/axon-postgres-proxy/releases/tag/v0.1.0-alpha.2
 [0.1.0-alpha.1]: https://github.com/sumihiran/axon-postgres-proxy/releases/tag/v0.1.0-alpha.1
