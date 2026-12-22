@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   with `condition: service_healthy`
 - `GET /health` on the metrics port as well, without TLS, for probes
 - Shell and BusyBox tools in the image, `wget` among them
+- `AXON_POSTGRES_PROXY_SHUTDOWN_DRAIN_MS`: longest wait for clients to leave when a node stops, 1
+  second by default
+
+### Fixed
+
+- A node with connected clients never finished stopping, and the container runtime had to kill it
+- The standalone web UI ignored the signal container runtimes stop it with
 
 ## [0.1.0-alpha.2] - 2026-12-21
 

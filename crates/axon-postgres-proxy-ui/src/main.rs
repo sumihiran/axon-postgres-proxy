@@ -51,9 +51,29 @@ fn key_pair(cert: &str, key: &str) -> Result<Option<KeyPairFiles>, Box<dyn Error
     }
 }
 
-/// Completes when the process is asked to stop.
-async fn interrupted() {
-    let _ignored = tokio::signal::ctrl_c().await;
+/// Completes when the process is asked to stop: by an interrupt, or by the terminate signal
+/// container runtimes send, which a container's first process ignores unless it listens.
+async fn stop_signal() {
+    let interrupt = tokio::signal::ctrl_c();
+    #[cfg(unix)]
+    {
+        let terminate = async {
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(mut signal) => {
+                    signal.recv().await;
+                }
+                Err(_) => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            _ = interrupt => {}
+            () = terminate => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ignored = interrupt.await;
+    }
 }
 
 #[tokio::main]
@@ -87,7 +107,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     match key_pair("AXON_POSTGRES_PROXY_UI_TLS_CERT", "AXON_POSTGRES_PROXY_UI_TLS_KEY")? {
         None => {
             axum::serve(listener, router)
-                .with_graceful_shutdown(interrupted())
+                .with_graceful_shutdown(stop_signal())
                 .await?;
         }
         Some(identity) => {
@@ -98,7 +118,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             };
             let listener = TlsListener::new(listener, tls.config(&[b"http/1.1"])?)?;
             axum::serve(listener, router)
-                .with_graceful_shutdown(interrupted())
+                .with_graceful_shutdown(stop_signal())
                 .await?;
         }
     }

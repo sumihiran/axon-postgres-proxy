@@ -10,7 +10,8 @@
 //!
 //! A node reports its health at `GET /health` and over the gRPC health service
 //! ([`health`]). Asked to stop, it first reports that it does not serve, for
-//! [`Config::shutdown_delay`], and only then stops taking calls.
+//! [`Config::shutdown_delay`], and only then stops taking calls. Clients that have not left
+//! [`Config::shutdown_drain`] later are left behind.
 
 mod health;
 mod tls;
@@ -105,6 +106,10 @@ pub struct Config {
     /// How long a node that is asked to stop reports that it does not serve before it stops
     /// taking calls: the time load balancers and clients take to notice and turn elsewhere.
     pub shutdown_delay: Duration,
+    /// How long a node that has stopped taking calls waits for its clients to finish and
+    /// leave before it stops without them. Clients keep streams open for as long as they
+    /// run, so a node with clients takes this long to stop.
+    pub shutdown_drain: Duration,
 }
 
 /// A started server.
@@ -117,6 +122,9 @@ pub struct Running {
     /// Address the metrics endpoint is listening on.
     pub metrics_addr: SocketAddr,
     stop: watch::Sender<bool>,
+    /// Set once the server has stopped taking calls.
+    draining: watch::Receiver<bool>,
+    shutdown_drain: Duration,
     tasks: JoinSet<Result<(), Error>>,
 }
 
@@ -128,14 +136,37 @@ impl Running {
 
     /// Waits until every server task has ended.
     ///
+    /// Once the server has stopped taking calls, it waits no longer than
+    /// [`Config::shutdown_drain`] for clients to finish theirs. The connections of those that
+    /// have not are left open; they close when the process ends.
+    ///
     /// # Errors
     ///
     /// Returns the first failure of a server task.
     pub async fn wait(mut self) -> Result<(), Error> {
-        while let Some(ended) = self.tasks.join_next().await {
-            ended??;
+        let (draining, drain) = (self.draining, self.shutdown_drain);
+        let expired = async move {
+            stopped(draining).await;
+            tokio::time::sleep(drain).await;
+        };
+        tokio::pin!(expired);
+        loop {
+            tokio::select! {
+                ended = self.tasks.join_next() => match ended {
+                    Some(ended) => ended??,
+                    None => return Ok(()),
+                },
+                () = &mut expired => {
+                    tracing::info!(
+                        name: "server.drain.expired",
+                        drain_ms = u64::try_from(drain.as_millis()).unwrap_or(u64::MAX),
+                        "clients are still connected after {{drain_ms}} ms; stopping without them",
+                    );
+                    self.tasks.shutdown().await;
+                    return Ok(());
+                }
+            }
         }
-        Ok(())
     }
 }
 
@@ -334,13 +365,13 @@ pub async fn start(config: Config) -> Result<Running, Error> {
         keys,
     };
     background.spawn(&mut tasks, &draining);
+    let done = stopped(draining.clone());
     tasks.spawn(async move {
-        events.run(&node, stopped(draining)).await;
+        events.run(&node, done).await;
         Ok(())
     });
-    let shutdown_delay = config.shutdown_delay;
     tasks.spawn(async move {
-        health::report_until_stopped(&health, &reporter, stopping, shutdown_delay).await;
+        health::report_until_stopped(&health, &reporter, stopping, config.shutdown_delay).await;
         let _ignored = drain.send(true);
         Ok(())
     });
@@ -357,6 +388,8 @@ pub async fn start(config: Config) -> Result<Running, Error> {
         http_addr,
         metrics_addr,
         stop,
+        draining,
+        shutdown_drain: config.shutdown_drain,
         tasks,
     })
 }

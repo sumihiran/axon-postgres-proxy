@@ -349,6 +349,7 @@ impl Fixture {
             append_durability: append_durability(),
             reclaim: RECLAIM,
             shutdown_delay: Duration::ZERO,
+            shutdown_drain: Duration::from_secs(1),
         };
         let server = axon_postgres_proxy_server::start(config).await.expect("server starts");
         self.addresses

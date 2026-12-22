@@ -1,4 +1,5 @@
-//! A node asked to stop reports that it does not serve before it stops taking calls.
+//! A node asked to stop reports that it does not serve before it stops taking calls, and then
+//! stops whether or not its clients leave.
 //!
 //! Runs a development server (Turso, in memory), so it needs no Docker.
 
@@ -16,6 +17,9 @@ use tonic_health::pb::health_client::HealthClient;
 
 /// How long the node reports that it does not serve before it stops.
 const SHUTDOWN_DELAY: Duration = Duration::from_secs(2);
+
+/// How long the node then waits for its clients to leave.
+const SHUTDOWN_DRAIN: Duration = Duration::from_secs(1);
 
 fn config() -> Config {
     let any_port = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -37,6 +41,7 @@ fn config() -> Config {
         append_durability: Durability::Flushed,
         reclaim: axon_postgres_proxy_server::ReclaimSettings::default(),
         shutdown_delay: SHUTDOWN_DELAY,
+        shutdown_drain: SHUTDOWN_DRAIN,
     }
 }
 
@@ -109,4 +114,38 @@ async fn a_stopping_node_reports_that_it_does_not_serve_before_it_stops() {
 
     running.wait().await.expect("the server stops cleanly");
     assert!(asked.elapsed() >= SHUTDOWN_DELAY, "the node stops only after the delay");
+}
+
+#[tokio::test]
+async fn a_node_stops_without_the_clients_that_keep_a_stream_open() {
+    axon_postgres_proxy_server::security::tls::install_default_provider();
+    let running = axon_postgres_proxy_server::start(Config {
+        shutdown_delay: Duration::ZERO,
+        ..config()
+    })
+    .await
+    .expect("the server starts");
+    let channel = Channel::from_shared(format!("http://{}", running.grpc_addr))
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    // Like the stream every Axon client holds, this one ends only when a side gives up.
+    let mut stream = HealthClient::new(channel)
+        .watch(HealthCheckRequest { service: String::new() })
+        .await
+        .expect("the stream opens")
+        .into_inner();
+    stream.message().await.unwrap().expect("the stream reports");
+
+    let asked = Instant::now();
+    running.stop();
+    let stopped = tokio::time::timeout(SHUTDOWN_DRAIN * 5, running.wait()).await;
+    assert!(
+        stopped.is_ok(),
+        "the node still waits for its client after {:?}",
+        asked.elapsed()
+    );
+    stopped.unwrap().expect("the server stops cleanly");
+    assert!(asked.elapsed() >= SHUTDOWN_DRAIN, "the client gets its time to leave");
 }

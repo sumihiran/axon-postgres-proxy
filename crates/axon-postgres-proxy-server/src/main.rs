@@ -40,6 +40,7 @@
 //! | `AXON_POSTGRES_PROXY_UI_AUTH_*` | How the web UI signs its users in with an OIDC identity provider, as for the standalone UI server (`axon-postgres-proxy-ui`): `AXON_POSTGRES_PROXY_UI_AUTH_PROVIDER_URL`, `AXON_POSTGRES_PROXY_UI_AUTH_CLIENT_ID`, `AXON_POSTGRES_PROXY_UI_AUTH_CLIENT_SECRET`, `AXON_POSTGRES_PROXY_UI_AUTH_CALLBACK_URL` (this node's `/auth/sso/callback`), `AXON_POSTGRES_PROXY_UI_AUTH_SCOPES`, `AXON_POSTGRES_PROXY_UI_AUTH_USE_ID_TOKEN_AS_BEARER`, `AXON_POSTGRES_PROXY_UI_AUTH_PROVIDER_CA_CERT` | none: users type a token where one is required |
 //! | `OTEL_EXPORTER_OTLP_ENDPOINT` | Collector to export metrics, traces, and logs to | none: no export |
 //! | `AXON_POSTGRES_PROXY_SHUTDOWN_DELAY_MS` | How long a node that is asked to stop reports that it does not serve (`/health`, the gRPC health service) before it stops taking calls; set it to the time the load balancer takes to notice | 0 |
+//! | `AXON_POSTGRES_PROXY_SHUTDOWN_DRAIN_MS` | How long the node then waits for clients to finish and leave before it stops without them. Axon clients stay connected, so a node with clients takes this long to stop. Keep it and the delay together well under the time the container runtime allows before it kills the node, which `docker stop --timeout` and Kubernetes' `terminationGracePeriodSeconds` set | 1000 |
 //! | `AXON_POSTGRES_PROXY_LOG_LEVEL` | Most detailed level logged: `trace`, `debug`, `info`, `warn`, `error`, `off` | `info` |
 //! | `AXON_POSTGRES_PROXY_NODE_NAME` | Name of this node, unique in a cluster | `axon-postgres-proxy` |
 //! | `AXON_POSTGRES_PROXY_HOST_NAME` | Host name clients are told to use | `localhost` |
@@ -83,6 +84,13 @@ const DEFAULT_HTTP_PORT: u16 = 9024;
 
 /// Port the metrics endpoint listens on unless configured otherwise.
 const DEFAULT_METRICS_PORT: u16 = 9124;
+
+/// How long a stopping node waits for its clients to leave unless configured otherwise.
+///
+/// As long as Temporal's frontend waits by default. Calls end within milliseconds and the streams
+/// of Axon clients never do, so more only makes a stop slower. Docker may kill a container as
+/// little as three seconds after it asks it to stop, and the last telemetry is sent after this.
+const DEFAULT_SHUTDOWN_DRAIN: Duration = Duration::from_secs(1);
 
 fn port(variable: &str, default: u16) -> Result<u16, Box<dyn Error>> {
     match std::env::var(variable) {
@@ -473,6 +481,7 @@ fn node() -> Result<Config, Box<dyn Error>> {
         append_durability: append_durability()?,
         reclaim: reclaim()?,
         shutdown_delay: milliseconds("AXON_POSTGRES_PROXY_SHUTDOWN_DELAY_MS", Duration::ZERO)?,
+        shutdown_drain: milliseconds("AXON_POSTGRES_PROXY_SHUTDOWN_DRAIN_MS", DEFAULT_SHUTDOWN_DRAIN)?,
         host_name,
     })
 }
@@ -517,6 +526,7 @@ fn development(file: Option<PathBuf>) -> Result<Config, Box<dyn Error>> {
         append_durability: append_durability()?,
         reclaim: reclaim()?,
         shutdown_delay: milliseconds("AXON_POSTGRES_PROXY_SHUTDOWN_DELAY_MS", Duration::ZERO)?,
+        shutdown_drain: milliseconds("AXON_POSTGRES_PROXY_SHUTDOWN_DRAIN_MS", DEFAULT_SHUTDOWN_DRAIN)?,
         host_name,
     })
 }
